@@ -533,7 +533,20 @@ class FSDPCheckpoint:
                 model_state_dict_path = os.path.join(resume_from, f"ema.safetensors")
             else:
                 model_state_dict_path = os.path.join(resume_from, f"model.safetensors")
-            model_state_dict = load_file(model_state_dict_path, device="cpu")
+            if os.path.isfile(model_state_dict_path):
+                model_state_dict = load_file(model_state_dict_path, device="cpu")
+            elif os.path.isfile(f"{model_state_dict_path}.index.json"):
+                with open(f"{model_state_dict_path}.index.json", "r", encoding="utf-8") as fh:
+                    weight_map = json.load(fh)["weight_map"]
+                model_state_dict = {}
+                for shard_name in dict.fromkeys(weight_map.values()):
+                    model_state_dict.update(
+                        load_file(os.path.join(resume_from, shard_name), device="cpu")
+                    )
+            else:
+                raise FileNotFoundError(
+                    f"Missing checkpoint weights: {model_state_dict_path} or {model_state_dict_path}.index.json"
+                )
             # NOTE position embeds are fixed sinusoidal embeddings, so we can just pop it off,
             # which makes it easier to adapt to different resolutions.
             model_state_dict.pop('latent_pos_embed.pos_embed', None)

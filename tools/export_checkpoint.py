@@ -105,22 +105,116 @@ def sanitize_action_stats(raw_stats: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def export_bf16_weights(src_safetensors: Path, dst_safetensors: Path, *, dtype: str = "bf16") -> int:
-    """Convert checkpoint tensors to BF16 (or keep FP32) and stream to safetensors."""
+def _resolve_input_shards(ckpt_path: Path) -> list[Path]:
+    if ckpt_path.is_file():
+        if ckpt_path.name.endswith(".index.json"):
+            weight_map = json.loads(ckpt_path.read_text(encoding="utf-8"))["weight_map"]
+            return [ckpt_path.parent / name for name in dict.fromkeys(weight_map.values())]
+        return [ckpt_path]
+    single = ckpt_path / "model.safetensors"
+    if single.is_file():
+        return [single]
+    index = ckpt_path / "model.safetensors.index.json"
+    if index.is_file():
+        weight_map = json.loads(index.read_text(encoding="utf-8"))["weight_map"]
+        return [ckpt_path / name for name in dict.fromkeys(weight_map.values())]
+    raise FileNotFoundError(f"Missing model.safetensors (or model.safetensors.index.json) in {ckpt_path}")
+
+
+def export_bf16_weights(
+    src_shards: list[Path],
+    output_dir: Path,
+    *,
+    dtype: str = "bf16",
+    max_shard_gb: float = 4.0,
+) -> tuple[int, int, int]:
+    """Convert checkpoint tensors to BF16 (or keep FP32) and stream to single or sharded safetensors.
+
+    Returns ``(num_tensors, num_shards, total_bytes)``.
+    """
     target = torch.bfloat16 if dtype == "bf16" else torch.float32
-    tensors: dict[str, torch.Tensor] = {}
-    with safe_open(str(src_safetensors), framework="pt", device="cpu") as handle:
-        keys = list(handle.keys())
-        for key in keys:
-            tensor = handle.get_tensor(key)
-            if torch.is_floating_point(tensor) and tensor.dtype != target:
-                tensor = tensor.to(target)
-            tensors[key] = tensor.contiguous()
-    stream_safetensors(tensors, dst_safetensors)
-    count = len(tensors)
-    tensors.clear()
-    gc.collect()
-    return count
+    max_shard_bytes = int(max_shard_gb * (1024 ** 3)) if max_shard_gb and max_shard_gb > 0 else 0
+
+    # First pass: inspect metadata to plan shards with minimal peak memory.
+    entries: list[tuple[Path, str, int]] = []
+    total_bytes = 0
+    for shard_path in src_shards:
+        with safe_open(str(shard_path), framework="pt", device="cpu") as handle:
+            for key in handle.keys():
+                sl = handle.get_slice(key)
+                shape = sl.get_shape()
+                src_dtype_str = sl.get_dtype()
+                n_elems = 1
+                for dim in shape:
+                    n_elems *= int(dim)
+                if src_dtype_str in ("F32", "F16", "BF16", "F64"):
+                    elem_bytes = 2 if target == torch.bfloat16 else 4
+                elif src_dtype_str in ("I64", "U64"):
+                    elem_bytes = 8
+                elif src_dtype_str in ("I32", "U32"):
+                    elem_bytes = 4
+                elif src_dtype_str in ("I16", "U16"):
+                    elem_bytes = 2
+                else:
+                    elem_bytes = 1
+                nbytes = n_elems * elem_bytes
+                entries.append((shard_path, key, nbytes))
+                total_bytes += nbytes
+
+    if not max_shard_bytes or total_bytes <= max_shard_bytes:
+        groups = [entries]
+    else:
+        groups = []
+        current: list[tuple[Path, str, int]] = []
+        current_bytes = 0
+        for item in entries:
+            if current and current_bytes + item[2] > max_shard_bytes:
+                groups.append(current)
+                current = []
+                current_bytes = 0
+            current.append(item)
+            current_bytes += item[2]
+        if current:
+            groups.append(current)
+
+    num_shards = len(groups)
+    weight_map: dict[str, str] = {}
+    actual_total_bytes = 0
+
+    for shard_idx, group in enumerate(groups, start=1):
+        fname = (
+            "model.safetensors"
+            if num_shards == 1
+            else f"model-{shard_idx:05d}-of-{num_shards:05d}.safetensors"
+        )
+        tensors: dict[str, torch.Tensor] = {}
+        by_src: dict[Path, list[str]] = {}
+        for src_path, key, _ in group:
+            by_src.setdefault(src_path, []).append(key)
+        for src_path, keys in by_src.items():
+            with safe_open(str(src_path), framework="pt", device="cpu") as handle:
+                for key in keys:
+                    tensor = handle.get_tensor(key)
+                    if torch.is_floating_point(tensor) and tensor.dtype != target:
+                        tensor = tensor.to(target)
+                    tensors[key] = tensor.contiguous()
+                    weight_map[key] = fname
+        dst_path = output_dir / fname
+        stream_safetensors(tensors, dst_path)
+        actual_total_bytes += dst_path.stat().st_size
+        tensors.clear()
+        gc.collect()
+
+    if num_shards > 1:
+        index_payload = {
+            "metadata": {"total_size": actual_total_bytes},
+            "weight_map": weight_map,
+        }
+        (output_dir / "model.safetensors.index.json").write_text(
+            json.dumps(index_payload, indent=2), encoding="utf-8"
+        )
+
+    return len(entries), num_shards, actual_total_bytes
 
 
 def export_release(
@@ -131,15 +225,14 @@ def export_release(
     output: Path,
     stats_path: Path | None = None,
     dtype: str = "bf16",
+    max_shard_gb: float = 4.0,
     overwrite: bool = False,
 ) -> Path:
     if model_name not in MODEL_PRESETS:
         raise ValueError(f"model_name must be one of {sorted(MODEL_PRESETS)}, got {model_name!r}")
 
-    ckpt_file = checkpoint if checkpoint.is_file() else checkpoint / "model.safetensors"
-    if not ckpt_file.is_file():
-        raise FileNotFoundError(f"Missing model.safetensors: {ckpt_file}")
-    ckpt_dir = ckpt_file.parent
+    src_shards = _resolve_input_shards(checkpoint)
+    ckpt_dir = checkpoint.parent if checkpoint.is_file() else checkpoint
     run_dir = ckpt_dir.parent.parent if ckpt_dir.parent.name == "checkpoints" else ckpt_dir.parent
 
     if stats_path is None:
@@ -178,11 +271,13 @@ def export_release(
         json.dumps(cfg, indent=2), encoding="utf-8"
     )
 
-    # 4. Export weights to BF16 (or FP32) model.safetensors.
-    n_tensors = export_bf16_weights(ckpt_file, output / "model.safetensors", dtype=dtype)
-    size_gb = (output / "model.safetensors").stat().st_size / (1024 ** 3)
+    # 4. Export weights to BF16 (or FP32) safetensors (single or HF sharded).
+    n_tensors, n_shards, total_bytes = export_bf16_weights(
+        src_shards, output, dtype=dtype, max_shard_gb=max_shard_gb
+    )
+    size_gb = total_bytes / (1024 ** 3)
     print(
-        f"Exported {model_name} ({n_tensors} tensors, {size_gb:.2f} GiB {dtype}) -> {output}"
+        f"Exported {model_name} ({n_tensors} tensors, {n_shards} shard(s), {size_gb:.2f} GiB {dtype}) -> {output}"
     )
     return output
 
@@ -195,6 +290,12 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True, help="Output release directory.")
     parser.add_argument("--stats", type=Path, default=None, help="Optional explicit action_stats.json path.")
     parser.add_argument("--dtype", choices=["bf16", "fp32"], default="bf16")
+    parser.add_argument(
+        "--max-shard-gb",
+        type=float,
+        default=4.0,
+        help="Max shard size in GiB (standard HF sharded safetensors; set 0 for single file).",
+    )
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
 
@@ -205,6 +306,7 @@ def main() -> None:
         output=args.output,
         stats_path=args.stats,
         dtype=args.dtype,
+        max_shard_gb=args.max_shard_gb,
         overwrite=args.overwrite,
     )
 

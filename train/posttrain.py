@@ -415,9 +415,13 @@ def main() -> None:
     if not model_args.vit_path:
         model_args.vit_path = model_args.model_path
 
-    # Detect self-contained Versal release folder (contains versal_config.json + model.safetensors).
+    # Detect self-contained Versal release folder (single or sharded safetensors).
     release_dir = Path(model_args.model_path)
-    is_versal_release = (release_dir / "versal_config.json").is_file() and (release_dir / "model.safetensors").is_file()
+    has_release_weights = (
+        (release_dir / "model.safetensors").is_file()
+        or (release_dir / "model.safetensors.index.json").is_file()
+    )
+    is_versal_release = (release_dir / "versal_config.json").is_file() and has_release_weights
     if is_versal_release and not training_args.resume_from:
         training_args.resume_from = str(release_dir)
         training_args.resume_model_only = True

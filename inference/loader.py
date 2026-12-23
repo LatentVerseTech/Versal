@@ -247,36 +247,52 @@ def _retie_configured_modules(model: torch.nn.Module) -> None:
             tie_weights()
 
 
+def _resolve_safetensors_shards(ckpt_file: Path) -> list[Path]:
+    if ckpt_file.name.endswith(".index.json"):
+        weight_map = json.loads(ckpt_file.read_text(encoding="utf-8"))["weight_map"]
+        return [ckpt_file.parent / name for name in dict.fromkeys(weight_map.values())]
+    return [ckpt_file]
+
+
 def stream_load_safetensors_bf16(model: torch.nn.Module, ckpt_file: Path) -> None:
-    """Stream safetensors weights onto CPU in BF16 with strict key validation."""
+    """Stream single or sharded safetensors weights onto CPU in BF16 with strict key validation."""
+    shard_files = _resolve_safetensors_shards(ckpt_file)
     expected_keys = set(model.state_dict().keys())
     tied_params = find_tied_parameters(model)
-    with safe_open(str(ckpt_file), framework="pt", device="cpu") as handle:
-        ckpt_keys = set(handle.keys())
-        tied_params = [
-            sorted(
-                group,
-                key=lambda k: (k not in ckpt_keys, not k.endswith("model.embed_tokens.weight"), k),
-            )
-            for group in tied_params
-        ]
-        missing = expected_keys - ckpt_keys - _tied_aliases_omitted(model, expected_keys, ckpt_keys)
-        unexpected = ckpt_keys - expected_keys
-        if missing or unexpected:
-            parts = []
-            if missing:
-                parts.append(f"missing={sorted(missing)[:10]} (total {len(missing)})")
-            if unexpected:
-                parts.append(f"unexpected={sorted(unexpected)[:10]} (total {len(unexpected)})")
-            raise RuntimeError("Strict checkpoint load failed: " + "; ".join(parts))
 
-        for index, name in enumerate(handle.keys()):
-            value = handle.get_tensor(name)
-            target_dtype = torch.bfloat16 if torch.is_floating_point(value) else None
-            set_module_tensor_to_device(model, name, "cpu", value=value, dtype=target_dtype)
-            del value
-            if index and index % 128 == 0:
-                gc.collect()
+    ckpt_keys: set[str] = set()
+    for shard in shard_files:
+        with safe_open(str(shard), framework="pt", device="cpu") as handle:
+            ckpt_keys.update(handle.keys())
+
+    tied_params = [
+        sorted(
+            group,
+            key=lambda k: (k not in ckpt_keys, not k.endswith("model.embed_tokens.weight"), k),
+        )
+        for group in tied_params
+    ]
+    missing = expected_keys - ckpt_keys - _tied_aliases_omitted(model, expected_keys, ckpt_keys)
+    unexpected = ckpt_keys - expected_keys
+    if missing or unexpected:
+        parts = []
+        if missing:
+            parts.append(f"missing={sorted(missing)[:10]} (total {len(missing)})")
+        if unexpected:
+            parts.append(f"unexpected={sorted(unexpected)[:10]} (total {len(unexpected)})")
+        raise RuntimeError("Strict checkpoint load failed: " + "; ".join(parts))
+
+    loaded = 0
+    for shard in shard_files:
+        with safe_open(str(shard), framework="pt", device="cpu") as handle:
+            for name in handle.keys():
+                value = handle.get_tensor(name)
+                target_dtype = torch.bfloat16 if torch.is_floating_point(value) else None
+                set_module_tensor_to_device(model, name, "cpu", value=value, dtype=target_dtype)
+                del value
+                loaded += 1
+                if loaded % 128 == 0:
+                    gc.collect()
 
     retie_parameters(model, tied_params)
     _retie_configured_modules(model)
@@ -291,9 +307,16 @@ def resolve_checkpoint_bundle(
 ) -> dict[str, Any]:
     """Resolve weights, config, tokenizer/base assets, and action_stats from a directory."""
     path = Path(model_dir).expanduser().resolve()
-    ckpt_file = path if path.is_file() else path / "model.safetensors"
-    if not ckpt_file.is_file():
-        raise FileNotFoundError(f"Could not find model.safetensors at {ckpt_file}")
+    if path.is_file():
+        ckpt_file = path
+    elif (path / "model.safetensors").is_file():
+        ckpt_file = path / "model.safetensors"
+    elif (path / "model.safetensors.index.json").is_file():
+        ckpt_file = path / "model.safetensors.index.json"
+    else:
+        raise FileNotFoundError(
+            f"Could not find model.safetensors or model.safetensors.index.json in {path}"
+        )
     ckpt_dir = ckpt_file.parent
 
     # Case 1: Self-contained released Versal directory (contains versal_config.json).
