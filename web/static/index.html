@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Versal Studio — Interactive Model Deployment & Generation</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182133;
+      --border: #25324a;
+      --text: #e6edf7;
+      --muted: #8fa3bf;
+      --accent: #4f8cff;
+      --accent-hover: #6aa0ff;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, #16223a 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 26px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 15, 23, 0.85);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-logo {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, #4f8cff, #8b5cf6);
+      display: grid; place-items: center; font-weight: 800; font-size: 16px; color: #fff;
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border);
+      font-size: 12px; color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dot.busy { background: var(--warn); animation: pulse 1.1s infinite; }
+    @keyframes pulse { 50% { opacity: 0.35; } }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+      padding: 20px 26px 40px;
+      max-width: 1580px;
+      margin: 0 auto;
+    }
+    @media (max-width: 1024px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 5px;
+      margin-top: 10px;
+    }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 9px 11px;
+      font-size: 13px;
+      font-family: inherit;
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    textarea { min-height: 76px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 14px; border-radius: 8px; border: 1px solid transparent;
+      font-size: 13px; font-weight: 600; cursor: pointer; transition: 0.15s;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-ghost { background: var(--panel-2); color: var(--text); border-color: var(--border); }
+    .btn-ghost:hover { border-color: var(--accent); }
+    .btn-danger { background: rgba(239, 68, 68, 0.14); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.25); }
+    .btn-row { display: flex; gap: 8px; margin-top: 12px; }
+    .btn-row .btn { flex: 1; }
+
+    .slider-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-top: 10px; margin-bottom: 4px;
+    }
+    .slider-head label { margin: 0; }
+    .cfg-badge {
+      font-family: var(--mono); font-size: 13px; font-weight: 700;
+      color: #93c5fd; background: rgba(79, 140, 255, 0.16);
+      padding: 2px 8px; border-radius: 6px;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .preset-pills { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    .pill {
+      padding: 4px 9px; border-radius: 6px; font-size: 11px; font-family: var(--mono);
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+      cursor: pointer;
+    }
+    .pill:hover, .pill.active { border-color: var(--accent); color: #fff; background: rgba(79, 140, 255, 0.2); }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab {
+      padding: 9px 16px; border-radius: 9px; font-size: 13px; font-weight: 600;
+      background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+      cursor: pointer;
+    }
+    .tab.active { background: rgba(79, 140, 255, 0.18); border-color: var(--accent); color: #fff; }
+
+    .upload-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 780px) { .upload-grid { grid-template-columns: repeat(2, 1fr); } }
+    .dropzone {
+      position: relative;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      background: var(--panel-2);
+      height: 150px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 8px; cursor: pointer; overflow: hidden;
+      transition: border-color 0.15s;
+    }
+    .dropzone:hover, .dropzone.dragover { border-color: var(--accent); }
+    .dropzone img {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    }
+    .dropzone .dz-title { font-size: 12px; font-weight: 600; color: var(--text); z-index: 1; }
+    .dropzone .dz-sub { font-size: 11px; color: var(--muted); margin-top: 4px; z-index: 1; }
+    .dropzone .clear-btn {
+      position: absolute; top: 6px; right: 6px; z-index: 3;
+      background: rgba(11, 15, 23, 0.8); color: #fff; border: 1px solid var(--border);
+      border-radius: 6px; font-size: 11px; padding: 2px 6px; cursor: pointer; display: none;
+    }
+    .dropzone.has-img .clear-btn { display: block; }
+    .dropzone.has-img .dz-title, .dropzone.has-img .dz-sub { display: none; }
+
+    .compare-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+    }
+    @media (max-width: 780px) { .compare-grid { grid-template-columns: 1fr; } }
+    .viewer-box {
+      background: #080b12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      min-height: 300px;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .viewer-head {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; color: var(--muted);
+    }
+    .viewer-body {
+      flex: 1; display: grid; place-items: center; padding: 12px;
+    }
+    .viewer-body img {
+      max-width: 100%; max-height: 440px; border-radius: 6px; object-fit: contain;
+    }
+    .empty-hint { color: var(--muted); font-size: 13px; text-align: center; padding: 20px; }
+
+    .history-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px;
+    }
+    .hist-item {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px;
+      overflow: hidden; cursor: pointer; transition: 0.15s;
+    }
+    .hist-item:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .hist-item img { width: 100%; height: 120px; object-fit: cover; display: block; }
+    .hist-meta { padding: 8px; font-size: 11px; color: var(--muted); }
+    .hist-meta strong { color: var(--text); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .meta-kv {
+      display: grid; grid-template-columns: auto 1fr; gap: 6px 12px;
+      font-size: 12px; margin-top: 10px;
+      padding: 10px; border-radius: 8px; background: var(--panel-2);
+    }
+    .meta-kv .k { color: var(--muted); }
+    .meta-kv .v { font-family: var(--mono); color: var(--text); text-align: right; word-break: break-all; }
+    .toast {
+      margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 12px; display: none;
+    }
+    .toast.err { display: block; background: rgba(239,68,68,0.16); border: 1px solid rgba(239,68,68,0.4); color: #fecaca; }
+    .toast.ok { display: block; background: rgba(34,197,94,0.14); border: 1px solid rgba(34,197,94,0.35); color: #bbf7d0; }
+    pre.code-out {
+      background: #080b12; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; font-family: var(--mono); font-size: 12px; overflow-x: auto;
+      max-height: 360px; color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-logo">V</div>
+      <div>
+        <h1>Versal Studio</h1>
+        <p>Interactive Deployment · Versal-16B Future Image Generation · Versal-4B / 9B / 16B Action Inference</p>
+      </div>
+    </div>
+    <div class="status-pill" id="headerStatus">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">No model loaded</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Sidebar: Model Loader + Generation Parameters -->
+    <aside>
+      <div class="card">
+        <h2>Model Loader</h2>
+        <div id="discoveredWrap" style="display:none;">
+          <label for="discoveredSelect">Discovered Models</label>
+          <select id="discoveredSelect"></select>
+        </div>
+
+        <label for="modelDir">Model / Checkpoint Directory</label>
+        <input type="text" id="modelDir" placeholder="/path/to/versal16b" />
+
+        <label for="baseModelPath">Base Model Path (optional, only for raw checkpoints)</label>
+        <input type="text" id="baseModelPath" placeholder="Leave empty for self-contained release folders" />
+
+        <div class="row">
+          <div>
+            <label for="deviceSelect">Device</label>
+            <select id="deviceSelect"></select>
+          </div>
+          <div>
+            <label for="speedMode">Speed Mode</label>
+            <select id="speedMode">
+              <option value="fullgraph" selected>fullgraph (CUDA Graph)</option>
+              <option value="baseline">baseline (Eager)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" id="loadBtn">Load Model</button>
+          <button class="btn btn-danger" id="unloadBtn">Unload</button>
+        </div>
+        <div class="toast" id="loadToast"></div>
+
+        <div class="meta-kv" id="modelMeta" style="display:none;">
+          <span class="k">Model</span><span class="v" id="metaName">—</span>
+          <span class="k">Image Gen</span><span class="v" id="metaImgGen">—</span>
+          <span class="k">Device</span><span class="v" id="metaDevice">—</span>
+          <span class="k">GPU VRAM</span><span class="v" id="metaVram">—</span>
+          <span class="k">Load Time</span><span class="v" id="metaLoad">—</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Inference Parameters</h2>
+        <div class="slider-head">
+          <label for="cfgSlider">Text CFG Scale (default 4.0)</label>
+          <span class="cfg-badge" id="cfgDisplay">4.0</span>
+        </div>
+        <input type="range" id="cfgSlider" min="1.0" max="12.0" step="0.5" value="4.0" />
+        <div class="preset-pills" id="cfgPresets">
+          <button class="pill" data-cfg="1.0">1.0</button>
+          <button class="pill" data-cfg="2.0">2.0</button>
+          <button class="pill active" data-cfg="4.0">4.0</button>
+          <button class="pill" data-cfg="6.0">6.0</button>
+          <button class="pill" data-cfg="8.0">8.0</button>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="cfgInput">CFG Exact</label>
+            <input type="number" id="cfgInput" min="1.0" max="20.0" step="0.1" value="4.0" />
+          </div>
+          <div>
+            <label for="cfgImgInput">Image CFG (16B)</label>
+            <input type="number" id="cfgImgInput" min="1.0" max="10.0" step="0.1" value="1.0" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="stepsInput">Denoising Steps</label>
+            <input type="number" id="stepsInput" min="2" max="100" step="1" value="30" />
+          </div>
+          <div>
+            <label for="shiftInput">Timestep Shift</label>
+            <input type="number" id="shiftInput" min="0.1" max="10.0" step="0.1" value="1.0" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="renormSelect">CFG Renorm</label>
+            <select id="renormSelect">
+              <option value="text_channel" selected>text_channel</option>
+              <option value="global">global</option>
+              <option value="channel">channel</option>
+            </select>
+          </div>
+          <div>
+            <label for="seedInput">Seed (optional)</label>
+            <input type="number" id="seedInput" value="42" placeholder="random" />
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Workspace -->
+    <section>
+      <div class="tabs">
+        <button class="tab active" data-tab="image">Versal-16B Image Generation</button>
+        <button class="tab" data-tab="action">Action Inference (4B / 9B / 16B)</button>
+      </div>
+
+      <!-- Shared Visual + Prompt Inputs -->
+      <div class="card">
+        <h2>Observation &amp; Task Prompt</h2>
+        <div class="upload-grid">
+          <div class="dropzone" data-slot="primary_image">
+            <input type="file" accept="image/*" hidden />
+            <button class="clear-btn" type="button">Clear</button>
+            <div class="dz-title">Primary View (vit_1) *</div>
+            <div class="dz-sub">Required · Click or drop PNG/JPG</div>
+          </div>
+          <div class="dropzone" data-slot="right_wrist_image">
+            <input type="file" accept="image/*" hidden />
+            <button class="clear-btn" type="button">Clear</button>
+            <div class="dz-title">Right Wrist (vit_2)</div>
+            <div class="dz-sub">Optional</div>
+          </div>
+          <div class="dropzone" data-slot="left_wrist_image">
+            <input type="file" accept="image/*" hidden />
+            <button class="clear-btn" type="button">Clear</button>
+            <div class="dz-title">Left Wrist (vit_3)</div>
+            <div class="dz-sub">Optional</div>
+          </div>
+          <div class="dropzone" data-slot="subtask_start_image">
+            <input type="file" accept="image/*" hidden />
+            <button class="clear-btn" type="button">Clear</button>
+            <div class="dz-title">Subtask Start Frame</div>
+            <div class="dz-sub">Optional (defaults to vit_1)</div>
+          </div>
+        </div>
+
+        <label for="promptInput">Task Instruction Prompt</label>
+        <textarea id="promptInput" placeholder="e.g. pick up the cup and place it on the tray"></textarea>
+
+        <div id="actionExtraInputs" style="display:none;">
+          <div class="row">
+            <div>
+              <label for="intrinsicInput">Normalized Intrinsic [fx/W, fy/H, cx/W, cy/H]</label>
+              <input type="text" id="intrinsicInput" value="[0.8, 0.8, 0.5, 0.5]" />
+            </div>
+            <div>
+              <label for="proprioInput">Proprioception (20-dim JSON array)</label>
+              <input type="text" id="proprioInput" value="[0,0,0,1,0,0,0,1,0,0,0,0,0,1,0,0,0,1,0,0]" />
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-primary" id="runBtn">Generate Future Image (CFG = 4.0)</button>
+          <button class="btn btn-ghost" id="randSeedBtn" style="flex: 0 0 auto;">Randomize Seed</button>
+        </div>
+        <div class="toast" id="runToast"></div>
+      </div>
+
+      <!-- Image Generation Results Panel -->
+      <div id="imageResultSection">
+        <div class="card">
+          <h2>
+            <span>Comparison View</span>
+            <span id="genStats" style="font-family: var(--mono); color: #93c5fd; font-size: 12px;"></span>
+          </h2>
+          <div class="compare-grid">
+            <div class="viewer-box">
+              <div class="viewer-head">
+                <span>Input Primary Observation</span>
+                <span id="inDims">—</span>
+              </div>
+              <div class="viewer-body" id="inputPreviewBody">
+                <div class="empty-hint">Upload a primary camera image above to begin.</div>
+              </div>
+            </div>
+            <div class="viewer-box">
+              <div class="viewer-head">
+                <span>Versal-16B Generated Future Frame</span>
+                <a id="downloadLink" download="versal16b_generated.png" style="color: var(--accent); text-decoration:none; display:none;">Download PNG</a>
+              </div>
+              <div class="viewer-body" id="outputPreviewBody">
+                <div class="empty-hint">Load <code>versal16b</code> and click <strong>Generate Future Image</strong>.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="historyCard" style="display:none;">
+          <h2>Generation History (Click to Inspect / Compare CFG)</h2>
+          <div class="history-grid" id="historyGrid"></div>
+        </div>
+      </div>
+
+      <!-- Action Inference Results Panel -->
+      <div id="actionResultSection" style="display:none;">
+        <div class="card">
+          <h2>
+            <span>Predicted Action Chunk (50 × 38 Compact EEF + Gripper)</span>
+            <span id="actStats" style="font-family: var(--mono); color: #93c5fd; font-size: 12px;"></span>
+          </h2>
+          <pre class="code-out" id="actionOutputJson">Run action inference to inspect predicted 50-step normalized trajectory.</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      activeTab: 'image',
+      images: {
+        primary_image: null,
+        right_wrist_image: null,
+        left_wrist_image: null,
+        subtask_start_image: null,
+      },
+      history: [],
+      status: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function setToast(el, msg, kind) {
+      if (!msg) { el.style.display = 'none'; el.className = 'toast'; return; }
+      el.textContent = msg;
+      el.className = 'toast ' + (kind || 'ok');
+      el.style.display = 'block';
+    }
+
+    function syncCfg(val) {
+      const clamped = Math.max(1.0, Math.min(20.0, parseFloat(val) || 4.0));
+      $('cfgSlider').value = Math.min(12.0, clamped);
+      $('cfgInput').value = clamped.toFixed(1);
+      $('cfgDisplay').textContent = clamped.toFixed(1);
+      document.querySelectorAll('#cfgPresets .pill').forEach((btn) => {
+        btn.classList.toggle('active', Math.abs(parseFloat(btn.dataset.cfg) - clamped) < 1e-6);
+      });
+      updateRunButtonText();
+    }
+
+    function updateRunButtonText() {
+      const cfg = parseFloat($('cfgInput').value || '4.0').toFixed(1);
+      $('runBtn').textContent = state.activeTab === 'image'
+        ? `Generate Future Image (CFG = ${cfg})`
+        : `Predict 50-Step Action Chunk (CFG = ${cfg})`;
+    }
+
+    function applyStatus(data) {
+      state.status = data;
+      const dot = $('statusDot');
+      const txt = $('statusText');
+      if (data.loaded) {
+        dot.className = 'dot ok';
+        txt.textContent = `${data.model_name} · ${data.device} · ${data.speed?.mode || 'ready'}`;
+        $('modelMeta').style.display = 'grid';
+        $('metaName').textContent = `${data.model_name} (${data.model_family})`;
+        $('metaImgGen').textContent = data.supports_image_gen ? 'Supported (Versal-16B)' : 'Action / VQA only';
+        $('metaDevice').textContent = data.device;
+        $('metaVram').textContent = `${data.gpu_memory_allocated_mb} MB alloc`;
+        $('metaLoad').textContent = data.load_seconds != null ? `${data.load_seconds}s` : '—';
+        if (data.model_dir && !$('modelDir').value) $('modelDir').value = data.model_dir;
+      } else {
+        dot.className = 'dot';
+        txt.textContent = 'No model loaded';
+        $('modelMeta').style.display = 'none';
+      }
+
+      if (data.available_devices && $('deviceSelect').options.length === 0) {
+        data.available_devices.forEach((d) => {
+          const opt = document.createElement('option');
+          opt.value = d; opt.textContent = d;
+          if (d === data.device) opt.selected = true;
+          $('deviceSelect').appendChild(opt);
+        });
+      }
+
+      if (data.discovered_models && data.discovered_models.length > 0) {
+        $('discoveredWrap').style.display = 'block';
+        const sel = $('discoveredSelect');
+        const prev = sel.value;
+        sel.innerHTML = '';
+        data.discovered_models.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m.path;
+          opt.textContent = m.label + (m.supports_image_gen ? ' ★ Image Gen' : '');
+          sel.appendChild(opt);
+        });
+        if (prev) sel.value = prev;
+        if (!$('modelDir').value && sel.value) $('modelDir').value = sel.value;
+      }
+    }
+
+    async function refreshStatus() {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      applyStatus(data);
+    }
+
+    $('discoveredSelect').addEventListener('change', (e) => {
+      $('modelDir').value = e.target.value;
+    });
+
+    $('cfgSlider').addEventListener('input', (e) => syncCfg(e.target.value));
+    $('cfgInput').addEventListener('change', (e) => syncCfg(e.target.value));
+    document.querySelectorAll('#cfgPresets .pill').forEach((btn) => {
+      btn.addEventListener('click', () => syncCfg(btn.dataset.cfg));
+    });
+
+    $('randSeedBtn').addEventListener('click', () => {
+      $('seedInput').value = Math.floor(Math.random() * 1000000);
+    });
+
+    document.querySelectorAll('.tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.activeTab = tab.dataset.tab;
+        document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+        $('imageResultSection').style.display = state.activeTab === 'image' ? 'block' : 'none';
+        $('actionResultSection').style.display = state.activeTab === 'action' ? 'block' : 'none';
+        $('actionExtraInputs').style.display = state.activeTab === 'action' ? 'block' : 'none';
+        $('stepsInput').value = state.activeTab === 'image' ? 30 : 10;
+        updateRunButtonText();
+      });
+    });
+
+    // Dropzones
+    document.querySelectorAll('.dropzone').forEach((dz) => {
+      const slot = dz.dataset.slot;
+      const input = dz.querySelector('input[type="file"]');
+      const clearBtn = dz.querySelector('.clear-btn');
+
+      const setFile = (file) => {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.images[slot] = reader.result;
+          let img = dz.querySelector('img');
+          if (!img) { img = document.createElement('img'); dz.appendChild(img); }
+          img.src = reader.result;
+          dz.classList.add('has-img');
+          if (slot === 'primary_image') {
+            const tmp = new Image();
+            tmp.onload = () => { $('inDims').textContent = `${tmp.width} × ${tmp.height}`; };
+            tmp.src = reader.result;
+            $('inputPreviewBody').innerHTML = `<img src="${reader.result}" alt="Input" />`;
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+
+      dz.addEventListener('click', (e) => {
+        if (e.target === clearBtn) return;
+        input.click();
+      });
+      input.addEventListener('change', () => setFile(input.files[0]));
+      dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+      dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+      dz.addEventListener('drop', (e) => {
+        e.preventDefault(); dz.classList.remove('dragover');
+        if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+      });
+      clearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.images[slot] = null;
+        input.value = '';
+        const img = dz.querySelector('img');
+        if (img) img.remove();
+        dz.classList.remove('has-img');
+        if (slot === 'primary_image') {
+          $('inputPreviewBody').innerHTML = '<div class="empty-hint">Upload a primary camera image above to begin.</div>';
+          $('inDims').textContent = '—';
+        }
+      });
+    });
+
+    $('loadBtn').addEventListener('click', async () => {
+      const modelDir = $('modelDir').value.trim();
+      if (!modelDir) { setToast($('loadToast'), 'Please enter a model directory path.', 'err'); return; }
+      setToast($('loadToast'), '');
+      $('loadBtn').disabled = true;
+      $('statusDot').className = 'dot busy';
+      $('statusText').textContent = 'Loading model...';
+      try {
+        const res = await fetch('/api/load', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model_dir: modelDir,
+            base_model_path: $('baseModelPath').value.trim() || null,
+            device: $('deviceSelect').value,
+            speed_mode: $('speedMode').value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Failed to load model');
+        applyStatus(data);
+        setToast($('loadToast'), `Loaded ${data.model_name} in ${data.load_seconds}s`, 'ok');
+      } catch (err) {
+        setToast($('loadToast'), err.message, 'err');
+        await refreshStatus();
+      } finally {
+        $('loadBtn').disabled = false;
+      }
+    });
+
+    $('unloadBtn').addEventListener('click', async () => {
+      setToast($('loadToast'), '');
+      const res = await fetch('/api/unload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      applyStatus(data);
+      setToast($('loadToast'), 'Model unloaded and GPU cache cleared.', 'ok');
+    });
+
+    function renderHistory() {
+      if (!state.history.length) { $('historyCard').style.display = 'none'; return; }
+      $('historyCard').style.display = 'block';
+      const grid = $('historyGrid');
+      grid.innerHTML = '';
+      state.history.forEach((item) => {
+        const div = document.createElement('div');
+        div.className = 'hist-item';
+        div.innerHTML = `
+          <img src="${item.image}" alt="Generated" />
+          <div class="hist-meta">
+            <strong>${item.prompt}</strong>
+            <span>CFG ${item.cfg_text_scale} · ${item.num_timesteps} steps · ${item.latency_ms} ms</span>
+          </div>`;
+        div.addEventListener('click', () => {
+          $('outputPreviewBody').innerHTML = `<img src="${item.image}" alt="Generated" />`;
+          $('downloadLink').href = item.image;
+          $('downloadLink').style.display = 'inline';
+          $('genStats').textContent = `${item.model_name} · CFG=${item.cfg_text_scale} · ${item.num_timesteps} steps · ${item.latency_ms} ms`;
+        });
+        grid.appendChild(div);
+      });
+    }
+
+    $('runBtn').addEventListener('click', async () => {
+      setToast($('runToast'), '');
+      if (!state.images.primary_image) {
+        setToast($('runToast'), 'Please upload a primary camera image first.', 'err');
+        return;
+      }
+      const prompt = $('promptInput').value.trim();
+      if (!prompt) {
+        setToast($('runToast'), 'Please enter a task instruction prompt.', 'err');
+        return;
+      }
+      $('runBtn').disabled = true;
+      const origText = $('runBtn').textContent;
+      $('runBtn').textContent = 'Running inference...';
+      try {
+        if (state.activeTab === 'image') {
+          const res = await fetch('/api/generate_image', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...state.images,
+              prompt,
+              cfg_text_scale: parseFloat($('cfgInput').value),
+              cfg_img_scale: parseFloat($('cfgImgInput').value),
+              num_timesteps: parseInt($('stepsInput').value, 10),
+              timestep_shift: parseFloat($('shiftInput').value),
+              cfg_renorm_type: $('renormSelect').value,
+              seed: $('seedInput').value === '' ? null : parseInt($('seedInput').value, 10),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Image generation failed');
+          $('outputPreviewBody').innerHTML = `<img src="${data.image}" alt="Generated Future Frame" />`;
+          $('downloadLink').href = data.image;
+          $('downloadLink').style.display = 'inline';
+          $('genStats').textContent = `${data.model_name} · CFG=${data.cfg_text_scale} · ${data.num_timesteps} steps · ${data.latency_ms} ms`;
+          state.history.unshift({ ...data, prompt });
+          if (state.history.length > 12) state.history.pop();
+          renderHistory();
+        } else {
+          const intrinsic = JSON.parse($('intrinsicInput').value);
+          const proprio = JSON.parse($('proprioInput').value);
+          const res = await fetch('/api/predict_action', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...state.images,
+              prompt,
+              intrinsic,
+              proprio,
+              cfg_text_scale: parseFloat($('cfgInput').value),
+              num_timesteps: parseInt($('stepsInput').value, 10),
+              seed: $('seedInput').value === '' ? null : parseInt($('seedInput').value, 10),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || 'Action inference failed');
+          $('actStats').textContent = `${data.model_name} · shape=${data.shape.join('×')} · CFG=${data.cfg_text_scale} · ${data.latency_ms} ms`;
+          $('actionOutputJson').textContent = JSON.stringify({
+            model_name: data.model_name,
+            shape: data.shape,
+            latency_ms: data.latency_ms,
+            cfg_text_scale: data.cfg_text_scale,
+            num_timesteps: data.num_timesteps,
+            summary: data.summary,
+            first_3_steps: data.actions_normalized.slice(0, 3).map((r) => r.map((v) => Number(v.toFixed(4)))),
+          }, null, 2);
+        }
+      } catch (err) {
+        setToast($('runToast'), err.message, 'err');
+      } finally {
+        $('runBtn').disabled = false;
+        $('runBtn').textContent = origText;
+        updateRunButtonText();
+      }
+    });
+
+    syncCfg(4.0);
+    refreshStatus();
+  </script>
+</body>
+</html>

@@ -1,0 +1,336 @@
+# Versal-4B / Versal-9B post-training configuration (compact 38/20 EEF + gripper layout).
+# Supply your dataset inventory via `dataset_list_file` (or override via DATASET_LIST_FILE).
+verse_posttrain:
+  dataset_type: verse_dataset
+  dataset_list_file: ${DATASET_LIST_FILE}
+  video_backend: pyav
+  decoder_cache_size: 8
+  sampling_strategy: weighted
+  shuffle_seed: 42
+  predict_wm: false
+  predict_action: true
+  use_proprio: true
+  use_intrinsic: true
+  use_wrist_extrinsic: true
+  use_wrist_intrinsic: true
+
+  sequence:
+    - name: vit_0
+      type: vit_image
+      key: null
+      frame: subtask_start
+      loss: false
+      random_mask: false
+      optional: false
+      attention_mode: full
+      split_start: true
+      split_end: true
+    - name: vit_1
+      type: vit_image
+      key: null
+      frame: current
+      loss: false
+      random_mask: false
+      optional: false
+      attention_mode: full
+      split_start: true
+      split_end: true
+    - name: vit_2
+      type: vit_image
+      key: null
+      frame: current
+      loss: false
+      random_mask: false
+      optional: true
+      attention_mode: full
+      split_start: true
+      split_end: true
+    - name: vit_3
+      type: vit_image
+      key: null
+      frame: current
+      loss: false
+      random_mask: false
+      optional: true
+      attention_mode: full
+      split_start: true
+      split_end: true
+    - name: instruction
+      type: text
+      concise_key: null
+      detail_key: null
+      instruction_key: null
+      frame: current
+      loss: false
+      predict_vision_start: false
+      random_mask: true
+      sampling:
+        window:
+          start: current_subtask
+          count_weights: {1: 8, 2: 0, 3: 0}
+          on_insufficient: truncate
+        task_list:
+          window_ref: window
+          concise:
+            key_ref: concise_key
+          detail:
+            key_ref: detail_key
+          detail_probability: 0.5
+          on_missing: instruction
+        global_task:
+          key_ref: instruction_key
+      render:
+        on_missing: resample
+        variants:
+          - name: json
+            weight: 0
+            template: >-
+              {"task_list":{{ task_list | tojson }},"global_task":{{ global_task | tojson }}}
+          - name: task_text
+            weight: 1
+            template: '{{ task_list | join("\n") }}'
+      attention_mode: causal
+      split_start: true
+      split_end: true
+    - name: intrinsic
+      type: intrinsic
+      key: null
+      frame: current
+      encoding: normalized_pinhole_4d
+      image_size: null
+      loss: false
+      split_start: true
+      split_end: false
+      attention_mode: full
+    - name: wrist_extrinsic_right
+      type: wrist_extrinsic
+      side: right
+      view: vit_2
+      key: null
+      convention: T_camera_tcp
+      tcp_offset: [0.0, 0.0, 0.0]
+      frame: current
+      encoding: t_camera_tcp_3_6d
+      optional: true
+      random_mask: false
+      loss: false
+      split_start: false
+      split_end: false
+      attention_mode: full
+    - name: wrist_extrinsic_left
+      type: wrist_extrinsic
+      side: left
+      view: vit_3
+      key: null
+      convention: T_camera_tcp
+      tcp_offset: [0.0, 0.0, 0.0]
+      frame: current
+      encoding: t_camera_tcp_3_6d
+      optional: true
+      random_mask: false
+      loss: false
+      split_start: false
+      split_end: false
+      attention_mode: full
+    - name: wrist_intrinsic_right
+      type: wrist_intrinsic
+      side: right
+      view: vit_2
+      key: null
+      image_size: null
+      image_size_key: null
+      frame: current
+      encoding: normalized_pinhole_4d
+      optional: true
+      random_mask: false
+      loss: false
+      split_start: false
+      split_end: false
+      attention_mode: full
+    - name: wrist_intrinsic_left
+      type: wrist_intrinsic
+      side: left
+      view: vit_3
+      key: null
+      image_size: null
+      image_size_key: null
+      frame: current
+      encoding: normalized_pinhole_4d
+      optional: true
+      random_mask: false
+      loss: false
+      split_start: false
+      split_end: false
+      attention_mode: full
+    - name: proprio
+      type: proprio
+      frame: current
+      loss: false
+      split_start: false
+      split_end: false
+      attention_mode: full
+    - name: action
+      type: action
+      frame: current
+      horizon: 50
+      stride: 1
+      end_boundary:
+        window_ref: instruction.window
+        subtask: last
+        anchor: end
+        inclusive: true
+      loss: true
+      split_start: false
+      split_end: true
+      attention_mode: full
+
+  subtask:
+    min_sample_frames: 1
+    metadata_key: segments
+    id_key: segment_index
+    start_key: start_frame_index
+    end_key: end_frame_index
+    end_inclusive: true
+
+  unified_action_args:
+    use_tcp_offset: true
+    wrist_camera_relative: true
+    action_horizon: 50
+    statistics_path: ${UAM_ACTION_STATS_PATH}
+    max_padding_fraction: 1.0
+    mask_padding_loss: true
+    slot_config:
+      total_dim: 38
+      proprio_dim: 20
+      representations:
+        action:
+          wrist: {}
+        proprio:
+          camera: {}
+      default_value: 0.0
+      slots:
+        - name: right_arm_eef_xyz
+          target: 0-2
+          representations:
+            action:
+              wrist:
+                target: 0-2
+              camera:
+                target: 20-22
+                normalization:
+                  group: eef_xyz_camera
+          proprio:
+            key: null
+            indices: 0-2
+          action:
+            key: null
+            indices: 0-2
+          relation: delta
+          normalization:
+            type: q01_q99
+            group: eef_xyz
+            components: 0-2
+        - name: right_arm_eef_rot6d
+          target: 3-8
+          representations:
+            action:
+              wrist:
+                target: 3-8
+              camera:
+                target: 23-28
+                normalization:
+                  group: eef_rot6d_camera
+          proprio:
+            key: null
+            indices: 3-11
+            encoding: matrix9_to_rot6d
+          action:
+            key: null
+            indices: 3-11
+            encoding: matrix9_to_rot6d
+          relation: rotation_delta
+          normalization:
+            type: q01_q99
+            group: eef_rot6d
+            components: 0-5
+        - name: right_gripper
+          target: 9
+          allow_missing: true
+          clip: [0.0, 1.0]
+          proprio:
+            key: null
+            indices: 12
+          action:
+            key: null
+            indices: 12
+          relation: identity
+          normalization: none
+        - name: left_arm_eef_xyz
+          target: 10-12
+          representations:
+            action:
+              wrist:
+                target: 10-12
+              camera:
+                target: 29-31
+                normalization:
+                  group: eef_xyz_camera
+          allow_missing: true
+          proprio:
+            key: null
+            indices: 0-2
+          action:
+            key: null
+            indices: 0-2
+          relation: delta
+          normalization:
+            type: q01_q99
+            group: eef_xyz
+            components: 0-2
+        - name: left_arm_eef_rot6d
+          target: 13-18
+          representations:
+            action:
+              wrist:
+                target: 13-18
+              camera:
+                target: 32-37
+                normalization:
+                  group: eef_rot6d_camera
+          allow_missing: true
+          proprio:
+            key: null
+            indices: 3-11
+            encoding: matrix9_to_rot6d
+          action:
+            key: null
+            indices: 3-11
+            encoding: matrix9_to_rot6d
+          relation: rotation_delta
+          normalization:
+            type: q01_q99
+            group: eef_rot6d
+            components: 0-5
+        - name: left_gripper
+          target: 19
+          allow_missing: true
+          clip: [0.0, 1.0]
+          proprio:
+            key: null
+            indices: 12
+          action:
+            key: null
+            indices: 12
+          relation: identity
+          normalization: none
+
+  image_transform_args:
+    image_stride: 16
+    max_image_area: 65536
+  vit_image_transform_args:
+    image_stride: 32
+    image_mean: [0.5, 0.5, 0.5]
+    image_std: [0.5, 0.5, 0.5]
+    max_image_area: 65536
+  weight: 1.0
+  is_mandatory: false

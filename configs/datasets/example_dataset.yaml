@@ -1,0 +1,73 @@
+# Example user dataset inventory for Versal post-training.
+# Replace `data_dir` and column keys with your own Verse/Lance dataset.
+# See `skills/versal-data-adapter/SKILL.md` for the full schema & coordinate spec.
+datasets:
+  - name: custom_robot_task
+    enabled: true
+    weight: 1.0
+    data_dir: /path/to/your/verse_dataset
+    # Optional local TCP offset from recorded EEF frame to gripper center (meters):
+    # tcp_offset_eef_m:
+    #   right: [0.0, 0.0, 0.0]
+    #   left: [0.0, 0.0, 0.0]
+    sequence:
+      vit_1:
+        key: observation.images.top
+      vit_2:
+        key: observation.images.right_wrist   # Set to null if unavailable
+      vit_3:
+        key: observation.images.left_wrist    # Set to null if unavailable
+      instruction:
+        concise_key: concise_caption
+        detail_key: detail_caption
+        instruction_key: task
+      intrinsic:
+        key: calibration.camera_top.intrinsic
+        image_size: [640, 480]
+      # Optional wrist camera extrinsics (4x4 T_camera_tcp) and intrinsics (3x3):
+      wrist_extrinsic_right:
+        key: calibration.camera_right_wrist.extrinsic_tcp
+      wrist_extrinsic_left:
+        key: calibration.camera_left_wrist.extrinsic_tcp
+      wrist_intrinsic_right:
+        key: calibration.camera_right_wrist.intrinsic
+        image_size: [640, 480]
+      wrist_intrinsic_left:
+        key: calibration.camera_left_wrist.intrinsic
+        image_size: [640, 480]
+    unified_action_args:
+      # Optional temporal resampling (e.g. target_hz: 15.0 or mode: none):
+      action_sampling:
+        mode: none
+      slot_config:
+        slots:
+          - name: right_arm_eef_xyz
+            proprio:
+              key: observation.state.right.xyz_mat_g
+            action:
+              key: action.right.xyz_mat_g
+          - name: right_arm_eef_rot6d
+            proprio:
+              key: observation.state.right.xyz_mat_g
+            action:
+              key: action.right.xyz_mat_g
+          - name: right_gripper
+            proprio:
+              key: observation.state.right.xyz_mat_g
+            action:
+              key: action.right.xyz_mat_g
+          - name: left_arm_eef_xyz
+            proprio:
+              key: observation.state.left.xyz_mat_g
+            action:
+              key: action.left.xyz_mat_g
+          - name: left_arm_eef_rot6d
+            proprio:
+              key: observation.state.left.xyz_mat_g
+            action:
+              key: action.left.xyz_mat_g
+          - name: left_gripper
+            proprio:
+              key: observation.state.left.xyz_mat_g
+            action:
+              key: action.left.xyz_mat_g

@@ -1,0 +1,41 @@
+# Exact verified Python environment for reproducible Versal training & inference speed.
+# Reference runtime: Python 3.10.x, CUDA 13.0 (cu130), cuDNN 9.19, Linux x86_64.
+# Install PyTorch first with the matching CUDA wheel index, then flash-attn for that exact Torch/CUDA ABI.
+
+--extra-index-url https://download.pytorch.org/whl/cu130
+
+# Core deep learning & compiled kernel stack (speed-critical)
+torch==2.11.0
+torchvision==0.26.0
+torchaudio==2.11.0
+triton==3.6.0
+# Install flash-attn matching your exact torch + CUDA ABI (tested: flash-attn==2.8.3+cu130torch2.11):
+#   pip install flash-attn==2.8.3 --no-build-isolation
+# For peak versal4b / versal9b GatedDeltaNet training throughput (varlen GDN kernels):
+#   pip install causal-conv1d flash-linear-attention --no-build-isolation
+
+# Model & checkpoint stack
+transformers==4.57.1
+tokenizers==0.22.2
+accelerate==1.13.0
+safetensors==0.4.5
+huggingface-hub==0.36.0
+sentencepiece==0.1.99
+einops==0.8.1
+
+# VerseFlow Lance data & video decoding stack
+pylance==10.0.0
+pyarrow==25.0.1
+av==17.1.0
+
+# Scientific, config & logging utilities
+numpy==1.24.4
+scipy==1.10.1
+pillow==11.3.0
+opencv-python-headless==4.11.0.86
+PyYAML==6.0.2
+Jinja2==3.1.6
+tqdm==4.67.3
+wandb==0.26.1
+packaging==26.0
+ninja==1.13.0
