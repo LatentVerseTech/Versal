@@ -32,6 +32,7 @@ import torch
 from safetensors import safe_open
 
 from inference.loader import MODEL_PRESETS
+from tools.model_card import render_model_card
 from train.checkpoint_io import stream_safetensors
 
 
@@ -271,7 +272,13 @@ def export_release(
         json.dumps(cfg, indent=2), encoding="utf-8"
     )
 
-    # 4. Export weights to BF16 (or FP32) safetensors (single or HF sharded).
+    # 4. Write CC BY-NC 4.0 Model Card (README.md) and LICENSE.
+    (output / "README.md").write_text(render_model_card(model_name), encoding="utf-8")
+    repo_license = Path(_REPO_ROOT) / "LICENSE"
+    if repo_license.is_file():
+        shutil.copy2(repo_license, output / "LICENSE")
+
+    # 5. Export weights to BF16 (or FP32) safetensors (single or HF sharded).
     n_tensors, n_shards, total_bytes = export_bf16_weights(
         src_shards, output, dtype=dtype, max_shard_gb=max_shard_gb
     )

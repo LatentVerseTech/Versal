@@ -1,5 +1,7 @@
 # Versal
 
+[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
+
 **Versal** is a unified open-source Vision-Language-Action (VLA) and World Model robotics framework featuring three dense foundation models with a compact **38-dim action / 20-dim proprioception** end-effector & gripper interface:
 
 | Model | HuggingFace Hub | Backbone | Capabilities | Default CFG | Action Layout |
@@ -179,4 +181,6 @@ python tools/export_checkpoint.py \
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE).
+Both the Versal codebase and released model checkpoints (`versal4b`, `versal9b`, `versal16b`) are licensed under **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** — see [LICENSE](LICENSE) and [creativecommons.org/licenses/by-nc/4.0](https://creativecommons.org/licenses/by-nc/4.0/).
+
+For commercial licensing inquiries, please contact LatentVerseTech.

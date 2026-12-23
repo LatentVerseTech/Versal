@@ -1,0 +1,164 @@
+---
+license: cc-by-nc-4.0
+license_name: cc-by-nc-4.0
+license_link: https://creativecommons.org/licenses/by-nc/4.0/
+library_name: transformers
+pipeline_tag: robotics
+tags:
+  - robotics
+  - vla
+  - versal
+  - action-prediction
+  - flow-matching
+  - manipulation
+---
+
+# Versal-4B (`LatentVerseTech/versal4b`)
+
+[![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
+[![GitHub](https://img.shields.io/badge/Code-LatentVerseTech%2FVersal-black.svg)](https://github.com/LatentVerseTech/Versal)
+
+**Versal-4B** is part of the **Versal** family of open-source Vision-Language-Action (VLA) and World Model foundation models for general-purpose robotic manipulation.
+
+- **Official Code, Web Studio & Post-Training**: [https://github.com/LatentVerseTech/Versal](https://github.com/LatentVerseTech/Versal)
+- **Model Family**: [`versal4b`](https://huggingface.co/LatentVerseTech/versal4b) · [`versal9b`](https://huggingface.co/LatentVerseTech/versal9b) · [`versal16b`](https://huggingface.co/LatentVerseTech/versal16b)
+- **License**: **CC BY-NC 4.0** (Non-Commercial use only; see [License](#license))
+
+---
+
+## Model Specifications
+
+| Property | Specification |
+| :--- | :--- |
+| **Backbone** | Qwen3.5-4B Multimodal Backbone + Dense Flow-Matching Action Expert |
+| **Parameters** | ~4.9B (self-contained BF16 safetensors) |
+| **Capabilities** | Compact 38/20 Action Chunk Prediction (50 steps), Visual Question Answering (VQA) |
+| **Action / Proprio Space** | Compact **38-dim action / 20-dim proprioception** (bimanual & single-arm EEF + gripper, 50-step chunk) |
+| **Action Expert** | hidden=1024, intermediate=4096, AdaLN, beta flow sampling |
+| **Vision Patching** | 32 (max area 65,536) |
+| **Subtask Start Conditioning** | `vit_0` (fixed primary-camera frame captured at subtask start) |
+| **Default Guidance** | `cfg_text_scale = 4.0` (action: 10 steps) |
+| **Min Inference VRAM** | ~12 GB (BF16) |
+| **Warm Inference Latency** | ~187 ms (10 denoising steps, 4 views, `CFG=4.0`, `fullgraph`) |
+
+### Included Release Files
+
+This repository is **self-contained** for both inference and post-training:
+- Sharded (or single) BF16 `model*.safetensors` + `model.safetensors.index.json`
+- `versal_config.json` — exact architecture, sequence layout, and default CFG metadata
+- `action_stats.json` — frozen `q01/q99` normalization quantiles (`eef_xyz`, `eef_rot6d`, `eef_xyz_camera`, `eef_rot6d_camera`)
+- Tokenizer, vision config
+- `LICENSE` (CC BY-NC 4.0)
+
+---
+
+## Compact 38/20 Action & Proprioception Contract
+
+| Role | Indices | Frame & Convention | Normalization |
+| :--- | :---: | :--- | :--- |
+| **Proprio (`20-dim`)** | `0..9` (Right), `10..19` (Left) | Primary camera optical frame (`+X` right, `+Y` down, `+Z` forward): `xyz` (m), `rot6d` (**first 2 rows** of 3×3 `R`), `gripper` (`[0, 1]`). Set `left` to `0.0` for single-arm robots. | **Unnormalized** (`apply_to_proprio=False`) |
+| **Action — Wrist Branch** | `0..8` (Right), `10..18` (Left) | Delta `xyz` (m) & `rot6d` in frozen chunk-start wrist-camera frame | `q01/q99` (`eef_xyz`, `eef_rot6d`) |
+| **Action — Grippers** | `9` (Right), `19` (Left) | Absolute gripper command in `[0.0, 1.0]` | `none` (clipped `[0, 1]`) |
+| **Action — Camera Branch** | `20..28` (Right), `29..37` (Left) | Delta `xyz` (m) & `rot6d` in primary camera frame (works even without wrist extrinsics) | `q01/q99` (`eef_xyz_camera`, `eef_rot6d_camera`) |
+
+> **Important alignment details** (see full checklist in [`skills/versal-inference-deploy/SKILL.md`](https://github.com/LatentVerseTech/Versal/blob/main/skills/versal-inference-deploy/SKILL.md)):
+> - **Subtask start frame**: Capture the primary camera frame once at subtask start and keep it fixed in `vit_0` (fixed primary-camera frame captured at subtask start) throughout the subtask.
+> - **Camera intrinsics (`normalized_pinhole_4d`)**: `[fx/W, fy/H, 2*cx/W - 1, 2*cy/H - 1]` (a centered principal point maps to `0.0, 0.0`, or pass the raw 3×3 `K` matrix directly to `VersalEngine`).
+> - **Denormalization**: Always use `engine.decode_action_chunk(out["actions_normalized"], proprio, branch="camera")` with this checkpoint's `action_stats.json`.
+> - **CFG**: Keep `cfg_text_scale=4.0` for reliable instruction following.
+
+---
+
+## Quick Start
+
+### 1. Install & Download
+
+```bash
+git clone https://github.com/LatentVerseTech/Versal.git
+cd Versal
+# See ENVIRONMENT.md for exact PyTorch/CUDA/FlashAttention-2 versions for full speed reproducibility
+huggingface-cli download LatentVerseTech/versal4b --local-dir ./checkpoints/versal4b
+```
+
+### 2. Interactive HTML Web Studio
+
+```bash
+python -m web.server \
+  --host 0.0.0.0 \
+  --port 7860 \
+  --autoload ./checkpoints/versal4b \
+  --device cuda:0
+```
+
+### 3. CLI Inference (`CFG = 4.0`)
+
+```bash
+python -m inference.cli \
+  --model-dir ./checkpoints/versal4b \
+  --task action \
+  --image /path/to/camera_front.png \
+  --subtask-start /path/to/subtask_start.png \
+  --prompt "pick up the cup and place it on the coaster" \
+  --cfg 4.0 \
+  --steps 10 \
+  --output ./action_chunk.json
+```
+
+### 4. Python API (with Exact Pose Decoding)
+
+```python
+import numpy as np
+from PIL import Image
+from inference import VersalEngine
+
+engine = VersalEngine("./checkpoints/versal4b", device="cuda:0", speed_mode="fullgraph")
+
+subtask_start_img = Image.open("subtask_start.png").convert("RGB")
+curr_img = Image.open("current_front.png").convert("RGB")
+proprio = np.zeros(20, dtype=np.float32)  # unnormalized primary-camera TCP proprioception
+
+act_out = engine.predict_action(
+    images={"vit_0": subtask_start_img, "vit_1": curr_img},
+    prompt="pick up the cup and place it on the coaster",
+    intrinsic=[0.8, 0.8, 0.0, 0.0],  # or pass raw 3x3 K matrix
+    proprio=proprio,
+    cfg_text_scale=4.0,
+    num_timesteps=10,
+)
+decoded = engine.decode_action_chunk(act_out["actions_normalized"], proprio, branch="camera")
+right_xyz = decoded["right"]["xyz_camera"]      # [50, 3] meters in primary camera frame
+right_rot = decoded["right"]["rotmat_camera"]   # [50, 3, 3] SO(3)
+right_grip = decoded["right"]["gripper"]        # [50] in [0, 1]
+```
+
+---
+
+## Post-Training on Custom Robot Data
+
+Versal ships with agent-ready skills covering data conversion, post-training, and deployment:
+- **Data Adapter Skill**: [`skills/versal-data-adapter/SKILL.md`](https://github.com/LatentVerseTech/Versal/blob/main/skills/versal-data-adapter/SKILL.md)
+- **Post-Training Skill**: [`skills/versal-posttrain/SKILL.md`](https://github.com/LatentVerseTech/Versal/blob/main/skills/versal-posttrain/SKILL.md)
+- **Inference & Deployment Skill**: [`skills/versal-inference-deploy/SKILL.md`](https://github.com/LatentVerseTech/Versal/blob/main/skills/versal-inference-deploy/SKILL.md)
+
+```bash
+MODEL_PATH=./checkpoints/versal4b \
+DATASET_LIST_FILE=/path/to/my_datasets.yaml \
+  bash scripts/posttrain_versal4b.sh
+```
+
+The post-training launcher automatically transfers the frozen `q01/q99` quantiles from `./checkpoints/versal4b/action_stats.json` and preserves `text_cond_dropout_prob=0.1` so `CFG=4.0` remains effective after fine-tuning.
+
+---
+
+## Limitations & Safety
+
+- **Physical Robot Safety**: Always validate decoded action trajectories offline (coordinate frame, meter units, rotation orthogonality, control frequency) and enforce workspace bounds and velocity/acceleration clamps in your low-level robot controller before executing on physical hardware.
+- **Non-Commercial Scope**: Released weights are intended for academic research and non-commercial evaluation only.
+
+---
+
+## License
+
+This model and the accompanying Versal codebase are licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Public License (CC BY-NC 4.0)** — see [`LICENSE`](./LICENSE) and [https://creativecommons.org/licenses/by-nc/4.0/](https://creativecommons.org/licenses/by-nc/4.0/).
+
+For commercial licensing inquiries, please contact **LatentVerseTech**.
