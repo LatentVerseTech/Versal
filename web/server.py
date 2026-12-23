@@ -227,7 +227,7 @@ class VersalWebState:
             if not prompt:
                 raise ValueError("prompt must be non-empty.")
 
-            intrinsic = payload.get("intrinsic") or [0.8, 0.8, 0.5, 0.5]
+            intrinsic = payload.get("intrinsic") or [0.8, 0.8, 0.0, 0.0]
             proprio = payload.get("proprio") or [0.0] * 20
             cfg_text_scale = float(payload.get("cfg_text_scale", 4.0))
             num_timesteps = int(payload.get("num_timesteps", 10))

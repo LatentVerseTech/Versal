@@ -17,7 +17,13 @@ from PIL import Image
 from safetensors import safe_open
 from transformers import Qwen2VLProcessor
 
-from data.action_space import UnifiedSlotCodec, select_statistics_for_dataset
+from data.action_space import (
+    UnifiedSlotCodec,
+    _as_int_list,
+    eef_slot_to_camera,
+    rot6d_to_matrix,
+    select_statistics_for_dataset,
+)
 from data.data_utils import add_special_tokens
 from data.transforms import ImageTransform
 from data.verse.wrist_calibration import encode_wrist_extrinsic_3_6d, parse_wrist_intrinsic_4d
@@ -583,6 +589,11 @@ class VersalEngine:
 
     @staticmethod
     def encode_intrinsic(intrinsic: np.ndarray | list, image_size: tuple[int, int] | None = None) -> np.ndarray:
+        """Encode camera pinhole intrinsics into Versal's normalized_pinhole_4d token.
+
+        Convention (identical to training ``data/interleave_datasets/verse_dataset.py``):
+            ``[fx / W, fy / H, 2 * cx / W - 1, 2 * cy / H - 1]``
+        """
         arr = np.asarray(intrinsic, dtype=np.float32)
         if arr.size == 4:
             return arr.reshape(4)
@@ -590,7 +601,87 @@ class VersalEngine:
         if image_size is None:
             raise ValueError("image_size=(width, height) is required when passing a 3x3 intrinsic matrix")
         w, h = float(image_size[0]), float(image_size[1])
-        return np.array([k[0, 0] / w, k[1, 1] / h, k[0, 2] / w, k[1, 2] / h], dtype=np.float32)
+        return np.array(
+            [k[0, 0] / w, k[1, 1] / h, 2.0 * k[0, 2] / w - 1.0, 2.0 * k[1, 2] / h - 1.0],
+            dtype=np.float32,
+        )
+
+    def denormalize_action(self, actions_normalized: np.ndarray) -> np.ndarray:
+        """Invert q01/q99 normalization across all 38 compact action dimensions.
+
+        Unlike ``codec.denormalize_action`` (which masks slots whose dataset ``key`` is
+        ``None``), this method denormalizes every configured slot (both right and left
+        arms, both wrist-frame ``0..19`` and camera-frame ``20..37`` branches) using
+        the checkpoint's frozen ``action_stats.json``.
+        """
+        if self.codec is None:
+            raise RuntimeError(
+                "No action_stats.json loaded with this checkpoint; cannot denormalize actions."
+            )
+        output = np.asarray(actions_normalized, dtype=np.float32).copy()
+        if output.shape[-1] != self.codec.total_dim:
+            raise ValueError(
+                f"Expected action dim {self.codec.total_dim}, got shape {tuple(output.shape)}"
+            )
+        for slot in self.codec.slots:
+            target = _as_int_list(slot["target"])
+            output[..., target] = self.codec.denormalize_slot(output[..., target], slot)
+        return output
+
+    def decode_action_chunk(
+        self,
+        actions_normalized: np.ndarray,
+        proprio_camera: np.ndarray | list,
+        *,
+        branch: str = "camera",
+        wrist_extrinsic: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Denormalize a ``[H, 38]`` prediction and reconstruct absolute camera-frame TCP poses.
+
+        Args:
+            actions_normalized: Raw model output ``[H, 38]`` in normalized ``[-1, 1]`` space.
+            proprio_camera: Unnormalized current proprioception ``[20]`` in primary camera frame
+                (``right_xyz[0:3], right_rot6d[3:9], right_gripper[9], left_xyz[10:13],
+                left_rot6d[13:19], left_gripper[19]``).
+            branch: ``"camera"`` (recommended default; decodes camera-frame delta slots ``20..37``
+                directly without requiring wrist extrinsics) or ``"wrist"`` (decodes wrist-frame
+                delta slots ``0..19``; requires ``wrist_extrinsic`` when ``wrist_camera_relative=True``).
+            wrist_extrinsic: Optional ``{"right": 4x4 T_camera_tcp, "left": 4x4 T_camera_tcp}``.
+        """
+        if branch not in ("camera", "wrist"):
+            raise ValueError(f"branch must be 'camera' or 'wrist', got {branch!r}")
+        denorm = self.denormalize_action(actions_normalized)
+        proprio_arr = np.asarray(proprio_camera, dtype=np.float32).reshape(-1)
+        slots_by_name = {s["name"]: s for s in self.codec.slots}
+        wcr = bool(getattr(self.codec, "wrist_camera_relative", False))
+        suffix = "__camera" if branch == "camera" else ""
+        result: dict[str, Any] = {"actions_denormalized": denorm, "branch": branch}
+        for side in ("right", "left"):
+            xyz_slot = slots_by_name[f"{side}_arm_eef_xyz{suffix}"]
+            rot_slot = slots_by_name[f"{side}_arm_eef_rot6d{suffix}"]
+            grip_slot = slots_by_name[f"{side}_gripper"]
+            xyz_val = denorm[..., _as_int_list(xyz_slot["target"])]
+            rot_val = denorm[..., _as_int_list(rot_slot["target"])]
+            grip_val = denorm[..., _as_int_list(grip_slot["target"])]
+            abs_xyz = eef_slot_to_camera(
+                xyz_val, xyz_slot, proprio_arr, slots_by_name,
+                action_eef_reference_frame=branch,
+                wrist_camera_relative=wcr,
+                wrist_extrinsics=wrist_extrinsic,
+            )
+            abs_rot6d = eef_slot_to_camera(
+                rot_val, rot_slot, proprio_arr, slots_by_name,
+                action_eef_reference_frame=branch,
+                wrist_camera_relative=wcr,
+                wrist_extrinsics=wrist_extrinsic,
+            )
+            result[side] = {
+                "xyz_camera": abs_xyz.astype(np.float32),
+                "rot6d_camera": abs_rot6d.astype(np.float32),
+                "rotmat_camera": rot6d_to_matrix(abs_rot6d),
+                "gripper": np.clip(np.squeeze(grip_val, axis=-1), 0.0, 1.0).astype(np.float32),
+            }
+        return result
 
     @torch.no_grad()
     def predict_action(

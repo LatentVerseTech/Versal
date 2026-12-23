@@ -34,7 +34,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="cuda:0")
     parser.add_argument("--speed", choices=["fullgraph", "baseline"], default="fullgraph")
-    parser.add_argument("--intrinsic", type=str, default=None, help="JSON list of 4 normalized intrinsics [fx/W,fy/H,cx/W,cy/H].")
+    parser.add_argument("--intrinsic", type=str, default=None, help="JSON list of 4 normalized intrinsics [fx/W,fy/H,2*cx/W-1,2*cy/H-1].")
     parser.add_argument("--proprio", type=str, default=None, help="JSON list of 20 proprio values.")
     parser.add_argument("--output", type=Path, default=None, help="Output PNG (image) or JSON/NPY (action).")
     args = parser.parse_args()
@@ -73,7 +73,7 @@ def main() -> None:
             "num_timesteps": res["num_timesteps"],
         }, indent=2))
     elif args.task == "action":
-        intrinsic = json.loads(args.intrinsic) if args.intrinsic else [0.8, 0.8, 0.5, 0.5]
+        intrinsic = json.loads(args.intrinsic) if args.intrinsic else [0.8, 0.8, 0.0, 0.0]
         proprio = json.loads(args.proprio) if args.proprio else [0.0] * 20
         images = {
             "vit_0": start,

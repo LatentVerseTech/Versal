@@ -16,13 +16,26 @@
 ├── inference/                 # Unified fast inference engine (CUDA graphs, batched CFG=4.0, CLI)
 ├── modeling/                  # Converged dense nojoint architectures for versal4b, versal9b, versal16b
 ├── scripts/                   # Single-node & multi-node FSDP post-training launchers
-├── skills/versal-data-adapter/# Skill specification for adapting custom robotics datasets
+├── skills/                    # Agent-ready Skills for data adaptation, post-training & deployment
+│   ├── versal-data-adapter/   # VerseFlow Lance schema & coordinate alignment contract
+│   ├── versal-posttrain/      # End-to-end post-training, q01/q99 stats & throughput contract
+│   └── versal-inference-deploy/ # Robot deployment, subtask-start frame, denorm & Web Studio contract
 ├── tools/                     # Environment checker, Verse dataset builder, BF16 release exporter
 ├── train/                     # Converged FSDP post-training trainer
 ├── web/                       # Interactive HTML Studio for model loading, CFG tuning & versal16b image generation
 ├── ENVIRONMENT.md             # Pinned software & kernel stack for speed reproducibility
 └── requirements.txt
 ```
+
+## Agent-Ready Skills (Quick Start with Coding Agents)
+
+If you are using an AI coding agent to prepare data, post-train, or deploy Versal on your robot/simulator, point your agent to the corresponding skill file first — each skill specifies the exact alignment invariants (subtask start frame, 38/20 action & proprio space, `q01/q99` normalization/denormalization, `Rot6D` row convention, `normalized_pinhole_4d` intrinsics, `CFG=4.0`, and speed settings):
+
+| Skill | Purpose |
+|---|---|
+| [`skills/versal-data-adapter/SKILL.md`](skills/versal-data-adapter/SKILL.md) | Convert & validate custom robot trajectories into VerseFlow Lance format |
+| [`skills/versal-posttrain/SKILL.md`](skills/versal-posttrain/SKILL.md) | Post-train `versal4b` / `versal9b` / `versal16b` with frozen `q01/q99` stats transfer & full throughput |
+| [`skills/versal-inference-deploy/SKILL.md`](skills/versal-inference-deploy/SKILL.md) | Deploy action inference, `versal16b` image generation, pose decoding & HTML Web Studio |
 
 ## 1. Environment Setup
 
@@ -106,20 +119,22 @@ img_out = engine.generate_image(
 img_out["image"].save("future.png")
 
 # 2. Compact 50x38 action chunk prediction (default cfg_text_scale=4.0)
+#    normalized_pinhole_4d = [fx/W, fy/H, 2*cx/W - 1, 2*cy/H - 1] (or pass raw 3x3 K)
 act_out = engine.predict_action(
-    images={"vit_1": Image.open("top.png")},
+    images={"vit_0": Image.open("subtask_start.png"), "vit_1": Image.open("top.png")},
     prompt="pick up the cup and place it on the tray",
-    intrinsic=[0.8, 0.8, 0.5, 0.5],
-    proprio=[0.0] * 20,
+    intrinsic=[0.8, 0.8, 0.0, 0.0],
+    proprio=[0.0] * 20,  # unnormalized camera-frame TCP proprioception
     cfg_text_scale=4.0,
     num_timesteps=10,
 )
-print(act_out["actions_normalized"].shape, act_out["latency_ms"])
+decoded = engine.decode_action_chunk(act_out["actions_normalized"], proprio=[0.0] * 20, branch="camera")
+print(act_out["actions_normalized"].shape, decoded["right"]["xyz_camera"].shape, act_out["latency_ms"])
 ```
 
 ## 4. Custom Dataset Preparation & Post-Training
 
-Pretraining datasets are not included in this repository. To adapt your own robotics data for post-training `versal4b`, `versal9b`, or `versal16b`, follow the full data contract in [`skills/versal-data-adapter/SKILL.md`](skills/versal-data-adapter/SKILL.md).
+Pretraining datasets are not included in this repository. To adapt your own robotics data and run post-training for `versal4b`, `versal9b`, or `versal16b`, follow [`skills/versal-data-adapter/SKILL.md`](skills/versal-data-adapter/SKILL.md) and [`skills/versal-posttrain/SKILL.md`](skills/versal-posttrain/SKILL.md).
 
 ### Quick Synthetic Verification Dataset
 

@@ -14,7 +14,7 @@ All three open-source Versal checkpoints (`versal4b`, `versal9b`, `versal16b`) u
 | Dimension Range | Role | Representation | Normalization Group |
 |---|---|---|---|
 | `0–2` | Action: Right EEF ΔXYZ | Frozen chunk-start wrist-camera frame (meters) | `eef_xyz` (q01–q99) |
-| `3–8` | Action: Right EEF ΔRot6D | Frozen chunk-start wrist-camera frame (first 2 cols of ΔR) | `eef_rot6d` (q01–q99) |
+| `3–8` | Action: Right EEF ΔRot6D | Frozen chunk-start wrist-camera frame (first 2 rows of ΔR) | `eef_rot6d` (q01–q99) |
 | `9` | Action: Right Gripper | Identity, clipped to `[0.0, 1.0]` | `none` |
 | `10–12` | Action: Left EEF ΔXYZ | Frozen chunk-start wrist-camera frame (meters) | `eef_xyz` (q01–q99) |
 | `13–18` | Action: Left EEF ΔRot6D | Frozen chunk-start wrist-camera frame (first 2 cols of ΔR) | `eef_rot6d` (q01–q99) |
@@ -46,7 +46,7 @@ Single-arm robots simply bind `right_*` slots and leave `left_*` keys as `null` 
    - Set `[0.0, 0.0, 0.0]` if recorded poses are already at the gripper TCP center.
 3. **Camera intrinsics (`intrinsic`, length 9 or 3×3)**:
    - Row-major pinhole matrix `K = [fx, 0, cx, 0, fy, cy, 0, 0, 1]` paired with `image_size: [width, height]`.
-   - Automatically encoded as normalized 4D pinhole tokens `[fx/W, fy/H, cx/W, cy/H]`.
+   - Automatically encoded as normalized 4D pinhole tokens `[fx/W, fy/H, 2*cx/W - 1, 2*cy/H - 1]` (a centered principal point maps to `0.0, 0.0`).
 4. **Optional wrist camera calibration**:
    - `wrist_extrinsic_right` / `wrist_extrinsic_left`: 4×4 `T_camera_tcp` (transform from TCP to wrist camera optical frame), encoded as 9D `[tx, ty, tz, rot6d]`. Set `key: null` if unavailable (the loader omits the token and preserves RoPE alignment).
    - `wrist_intrinsic_right` / `wrist_intrinsic_left`: 3×3 pinhole matrix `K` + `image_size`. Set `key: null` if unavailable.
@@ -110,3 +110,8 @@ Before launching GPU post-training, always run:
 3. **Sample decode smoke test**:
    Instantiate `VerseFlowLanceReader(data_dir)` and verify `reader.episode_ids`, frame column shapes, finite values (no NaN/Inf), proper rotation matrices (`det ≈ +1`), gripper bounds in `[0, 1]`, and video frame decoding across cameras.
 4. **Never silently patch broken coordinates in model code** — fix frame conventions, units (meters vs mm), rotation orthogonality, or gripper range during dataset conversion.
+
+## 7. Related Versal Skills
+
+- **Post-training launch, stats transfer, tuning & export**: `skills/versal-posttrain/SKILL.md`
+- **Robot deployment, subtask start-frame conditioning, action decoding & Web Studio**: `skills/versal-inference-deploy/SKILL.md`
