@@ -129,7 +129,7 @@ class VersalWebState:
         *,
         model_dir: str,
         device: str | None = None,
-        speed_mode: str = "fullgraph",
+        speed_mode: str | None = None,
         base_model_path: str | None = None,
         model_name: str | None = None,
     ) -> dict[str, Any]:
@@ -245,6 +245,8 @@ class VersalWebState:
                 prompt=prompt,
                 intrinsic=intrinsic,
                 proprio=proprio,
+                wrist_extrinsic=payload.get("wrist_extrinsic"),
+                wrist_intrinsic=payload.get("wrist_intrinsic"),
                 cfg_text_scale=cfg_text_scale,
                 num_timesteps=num_timesteps,
                 seed=seed,
@@ -254,6 +256,7 @@ class VersalWebState:
                 "ok": True,
                 "model_name": res["model_name"],
                 "shape": res["shape"],
+                "speed_mode": res["speed_mode"],
                 "latency_ms": res["latency_ms"],
                 "cfg_text_scale": res["cfg_text_scale"],
                 "num_timesteps": res["num_timesteps"],
@@ -315,7 +318,7 @@ def make_handler(state: VersalWebState):
                     res = state.load_model(
                         model_dir=model_dir,
                         device=body.get("device"),
-                        speed_mode=str(body.get("speed_mode", "fullgraph")),
+                        speed_mode=body.get("speed_mode"),
                         base_model_path=body.get("base_model_path"),
                         model_name=body.get("model_name"),
                     )
@@ -350,7 +353,7 @@ def main() -> None:
     parser.add_argument("--base-model-path", type=Path, default=None, help="Optional base model path for raw checkpoint.")
     parser.add_argument("--model-name", choices=["versal4b", "versal9b", "versal16b"], default=None)
     parser.add_argument("--device", type=str, default="cuda:0" if torch.cuda.is_available() else "cpu")
-    parser.add_argument("--speed", choices=["fullgraph", "baseline"], default="fullgraph")
+    parser.add_argument("--speed", choices=["flash", "standard"], default=None)
     args = parser.parse_args()
 
     state = VersalWebState(models_root=args.models_root, default_device=args.device)

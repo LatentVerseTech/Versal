@@ -13,7 +13,7 @@ TORCHRUN="${TORCHRUN:-$(command -v torchrun)}"
 source "${SCRIPT_DIR}/distributed_runtime.sh"
 uam_configure_distributed
 
-MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to your versal4b release directory}"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to your Versal-4B or Versal-9B release directory}"
 DATASET_CONFIG_FILE="${DATASET_CONFIG_FILE:-${PROJECT_ROOT}/configs/datasets/posttrain_versal_vla.yaml}"
 export DATASET_LIST_FILE="${DATASET_LIST_FILE:-${PROJECT_ROOT}/configs/datasets/example_dataset.yaml}"
 DATASET_GROUP="${DATASET_GROUP:-verse_posttrain}"
@@ -73,7 +73,7 @@ mkdir -p "${RUN_DIR}/checkpoints" "${BASE_RESULT_DIR}/wandb"
 
 ACTION_DIMS="$("${PYTHON}" -m data.verse.action_dimensions --dataset-config "${DATASET_CONFIG_FILE}" --dataset-group "${DATASET_GROUP}")"
 read -r ACTION_DIM PROPRIO_DIM <<< "${ACTION_DIMS}"
-echo "Versal-4B post-training slots: action_dim=${ACTION_DIM}, proprio_dim=${PROPRIO_DIM}"
+echo "Post-training slots for ${MODEL_PATH}: action_dim=${ACTION_DIM}, proprio_dim=${PROPRIO_DIM}"
 
 # Transfer frozen pretrained normalization quantiles from MODEL_PATH when available.
 PRETRAINED_STATS="${PRETRAINED_STATS:-${MODEL_PATH}/action_stats.json}"

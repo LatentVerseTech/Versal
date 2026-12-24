@@ -7,7 +7,7 @@ description: Agent-ready deployment and inference alignment contract for Versal 
 
 Use this skill whenever an agent is asked to deploy, benchmark, serve, or integrate **Versal** (`versal4b`, `versal9b`, `versal16b`) into a real robot controller, simulator, batch evaluation pipeline, or interactive web service.
 
-> **Why this contract matters**: Nearly all "model doesn't move right" or "cannot reproduce performance" failures in VLA deployment come from silent alignment bugs (missing subtask start frame, wrong `cx/cy` intrinsic formula, normalizing proprio by mistake, mixing `Rot6D` columns vs rows, using wrong `action_stats.json`, or dropping `CFG` from `4.0` to `1.0`). Follow every invariant below strictly and run the verification checklist before commanding hardware.
+Before deployment, check the subtask start frame, camera order, intrinsics, physical units, row-wise rotations and checkpoint statistics on recorded observations.
 
 ---
 
@@ -15,11 +15,15 @@ Use this skill whenever an agent is asked to deploy, benchmark, serve, or integr
 
 All three released models share the exact same **compact 38/20 EEF + gripper** action/proprioception contract (`action_dim=38`, `proprio_dim=20`, `horizon=50`, dense AdaLN Action Expert, default `cfg_text_scale=4.0`):
 
-| Model | Backbone | Capabilities | Min GPU VRAM (BF16) | Reference Warm Latency (`CFG=4.0`, `fullgraph`) |
-| :--- | :--- | :--- | :---: | :--- |
-| **`versal4b`** | Qwen3.5-4B + Action Expert | Action Prediction, VQA | ~12 GB | ~187 ms (10 steps, 4 views) |
-| **`versal9b`** | Qwen3.5-9B + Action Expert | Action Prediction, VQA | ~20 GB | ~202 ms (10 steps, 4 views) |
-| **`versal16b`** | Unified VLM + FLUX-VAE WM + Action Expert | **Future Image Gen (WM)**, Action Prediction, VQA | ~40 GB | ~403 ms (Action, 10 steps) / ~2.2 s (Image Gen, 30 steps, 256×256) |
+| Model | Backbone | Capabilities | Default action mode |
+|---|---|---|---|
+| `versal4b` | Qwen3.5-4B + Action Expert | Action prediction, VQA | Flash |
+| `versal9b` | Qwen3.5-9B + Action Expert | Action prediction, VQA | Flash |
+| `versal16b` | Unified VLM + FLUX VAE + Action Expert | Future image generation, action prediction, VQA | Standard |
+
+For faster 4B and 9B inference, use Flash (`--speed flash`, `speed_mode="flash"`). Use Standard (`--speed standard`, `speed_mode="standard"`) if accuracy changes on a different GPU or CUDA version. Compare the same checkpoint, frames, calibration, measured proprioception, prompt, CFG, steps and seed. Verify `out["speed_mode"]` for each prediction.
+
+Flash uses CUDA 13, `nvcc`, a C++17 compiler and `fla-core==0.5.2`. The four RGB views need matching dimensions after resizing. Supply both wrist calibrations in full when available. Omit missing values. Incomplete calibration, missing wrist views, unsupported settings or missing build prerequisites can select Standard with a warning.
 
 Verify the environment first (exact PyTorch/Triton/FlashAttention versions determine speed reproducibility — see `ENVIRONMENT.md`):
 
@@ -33,19 +37,15 @@ python tools/check_env.py
 
 ### Invariant A — Subtask Initial Frame (`vit_0` / `current_image_vae`)
 
-Versal conditions on **both** the subtask start frame and the current frame so the policy tracks task progress without recurrent external memory:
+Capture the primary frame once per subtask and keep it fixed until the next subtask. Pass it with `--subtask-start` on the CLI or `subtask_start_image` in the web API. Both default to the current head frame when omitted. That default is useful for the first frame and single-image tests.
 
-- **`versal4b` & `versal9b` (`uam_qwen35`)**:
-  - `vit_0` (**required**): **Primary camera frame at the start of the current subtask** (`subtask_start`). Capture this frame ONCE when a subtask/episode starts, keep it **FIXED** across every control step of that subtask, and refresh it **ONLY** when transitioning to a new subtask/instruction.
-  - `vit_1` (**required**): **Current** primary camera frame.
-  - `vit_2` (optional): Current **right** wrist camera frame.
-  - `vit_3` (optional): Current **left** wrist camera frame.
-- **`versal16b` (`bagelvla`)**:
-  - `vit_1` (**required**): **Current** primary camera frame.
-  - `vit_2` / `vit_3` (optional): Current right / left wrist camera frames.
-  - `current_image_vae` (**required**): **Primary camera frame at the start of the current subtask** (`subtask_start`), encoded cleanly through the FLUX VAE.
+| Input | Versal-4B and Versal-9B | Versal-16B |
+|---|---|---|
+| Fixed primary frame at subtask start | `vit_0` | `current_image_vae` for clean VAE conditioning |
+| Current primary frame | `vit_1` | `vit_1` |
+| Current right and left wrist frames, if available | `vit_2`, `vit_3` | `vit_2`, `vit_3` |
 
-> **Common Bug**: Passing `vit_0 = current_frame` (or letting `VersalEngine` fall back to `vit_0 = vit_1`) on every control step deprives the policy of progress context and causes hesitation or repeated grasping motions. Always pass explicit `{"vit_0": subtask_start_img, "vit_1": current_img, ...}` (for 4B/9B) or `{"current_image_vae": subtask_start_img, "vit_1": current_img, ...}` (for 16B). Setting `subtask_start_img = current_img` is only appropriate on step 0 or single-image demos.
+For 16B, the current primary frame also determines the future noise grid. Pass a dictionary to keep the start frame separate from the current view. The 16B action engine uses Standard, including packed prefix projections, image prefetch and request-local reuse of VAE parameters and prefix keys and values.
 
 ---
 
@@ -76,7 +76,7 @@ Versal conditions on **both** the subtask start frame and the current frame so t
 | Indices | Field | Frame & Units | Notes |
 | :---: | :--- | :--- | :--- |
 | `0..2` | Right TCP `xyz` | Primary camera frame, **meters** | Unnormalized |
-| `3..8` | Right TCP `rot6d` | **First 2 ROWS** of 3×3 `R_{cam, tcp}` | `[r00, r01, r02, r10, r11, r12]` (**ROWS, not columns!**) |
+| `3..8` | Right TCP `rot6d` | **First 2 ROWS** of 3×3 `R_{cam, tcp}` | `[r00, r01, r02, r10, r11, r12]` (row-major) |
 | `9` | Right Gripper | Scalar in `[0.0, 1.0]` | Clipped `[0.0, 1.0]`; match open/close sign of your robot |
 | `10..12` | Left TCP `xyz` | Primary camera frame, **meters** | Set to `0.0` for single-arm robots |
 | `13..18` | Left TCP `rot6d` | **First 2 ROWS** of 3×3 `R_{cam, tcp}` | Set to `0.0` for single-arm robots |
@@ -125,7 +125,8 @@ Use `data.action_space.matrix9_to_rot6d(R_cam_tcp)` to construct `rot6d` — nev
 Always load `q01` and `q99` from the **exact `action_stats.json` bundled with the checkpoint you are running** (never mix stats across checkpoints!):
 
 ```text
-x_phys = (x_norm + 1.0) * 0.5 * (q99 - q01) + q01      # for EEF slots (unclipped)
+x_phys = (x_norm + 1.0) * 0.5 * (q99 - q01) + q01      # for nonconstant EEF components
+# For q99 - q01 <= codec.eps, the codec returns q01.
 gripper = clip(x_norm, 0.0, 1.0)                       # for dims 9 and 19 (no q01/q99 scaling)
 ```
 
@@ -145,78 +146,61 @@ gripper = clip(x_norm, 0.0, 1.0)                       # for dims 9 and 19 (no q
 - Finally, if your robot controller operates in base frame, convert back via `T_base_cam = inv(T_cam_base)`:
   - `p_base(k) = R_bc @ p_cam(k) + t_bc`, `R_base(k) = R_bc @ R_cam(k)` (and remove `tcp_offset_eef_m` if commanding flange pose).
 
-#### 3. Recommended Python Deployment Pattern
+#### 3. Python replay of one recorded observation
+
+This example takes RGB images and measured camera-frame TCP states from a recording. Each active arm supplies `(xyz_m, rotation_3x3, gripper_01)`. Use `None` for an absent arm. Supply the matching wrist calibration dictionaries from §D if available. The returned poses are predictions for offline inspection.
 
 ```python
 import numpy as np
-from PIL import Image
 from data.action_space import matrix9_to_rot6d
-from inference.loader import VersalEngine
+from inference import VersalEngine
 
-engine = VersalEngine("/path/to/versal9b", device="cuda:0", speed_mode="fullgraph")
+engine = VersalEngine("./checkpoints/versal9b", device="cuda:0")
 
-# 1. Capture subtask start frame ONCE when starting a subtask
-subtask_start_rgb = Image.fromarray(get_primary_rgb())
-
-# 2. Control loop
-while not subtask_done:
-    curr_rgb = Image.fromarray(get_primary_rgb())
-    rw_rgb = Image.fromarray(get_right_wrist_rgb())  # or None
-    lw_rgb = Image.fromarray(get_left_wrist_rgb())   # or None
-
-    # Build UNNORMALIZED 20-dim camera-frame proprioception
+def replay(engine, start, current, right_view, left_view, prompt, K,
+           right_state, left_state, wrist_extrinsic=None, wrist_intrinsic=None):
     proprio = np.zeros(20, dtype=np.float32)
-    proprio[0:3] = right_tcp_xyz_cam_m
-    proprio[3:9] = matrix9_to_rot6d(right_tcp_rotmat_cam)
-    proprio[9] = np.clip(right_gripper_01, 0.0, 1.0)
-    # (Optional left arm: proprio[10:13], proprio[13:19], proprio[19])
-
-    images = {"vit_0": subtask_start_rgb, "vit_1": curr_rgb, "vit_2": rw_rgb, "vit_3": lw_rgb}
-    # For versal16b, also include: images["current_image_vae"] = subtask_start_rgb
-
+    for offset, state in ((0, right_state), (10, left_state)):
+        if state is None:
+            continue
+        xyz, rotation, opening = state
+        proprio[offset:offset + 3] = xyz
+        proprio[offset + 3:offset + 9] = matrix9_to_rot6d(rotation)
+        proprio[offset + 9] = opening
+    start_key = "vit_0" if engine.family == "uam_qwen35" else "current_image_vae"
     out = engine.predict_action(
-        images=images,
-        prompt="pick up the cup and place it on the coaster",
-        intrinsic=K_primary_3x3,             # auto-encoded as [fx/W, fy/H, 2*cx/W-1, 2*cy/H-1]
-        proprio=proprio,
-        wrist_extrinsic=wrist_ext_dict,      # {"right": T_wcam_tcp_4x4, ...} or None
-        wrist_intrinsic=wrist_int_dict,      # {"right": {"K": K_r, "image_size": (W, H)}, ...} or None
-        cfg_text_scale=4.0,                  # KEEP 4.0 by default
-        num_timesteps=10,
+        images={start_key: start, "vit_1": current, "vit_2": right_view, "vit_3": left_view},
+        prompt=prompt, intrinsic=K, proprio=proprio,
+        wrist_extrinsic=wrist_extrinsic, wrist_intrinsic=wrist_intrinsic,
+        cfg_text_scale=4.0, num_timesteps=10, seed=42,
     )
-
-    # Denormalize & reconstruct absolute camera-frame TCP poses ([50, 3], [50, 3, 3], [50])
     decoded = engine.decode_action_chunk(
-        out["actions_normalized"],
-        proprio,
-        branch="camera",                     # or "wrist" (if wrist_extrinsic is provided)
-        wrist_extrinsic=wrist_ext_dict,
+        out["actions_normalized"], proprio_camera=proprio, branch="camera"
     )
-    right_xyz_cam = decoded["right"]["xyz_camera"]        # [50, 3] meters
-    right_rot_cam = decoded["right"]["rotmat_camera"]     # [50, 3, 3] SO(3)
-    right_grip = decoded["right"]["gripper"]              # [50] in [0, 1]
-
-    # Execute receding-horizon prefix (e.g. 10-20 steps at matched training Hz)
-    execute_trajectory_in_camera_frame(right_xyz_cam[:15], right_rot_cam[:15], right_grip[:15])
+    active = {side: decoded[side] for side, state in
+              (("right", right_state), ("left", left_state)) if state is not None}
+    return out["speed_mode"], active
 ```
+
+For each active arm inspect `xyz_camera` (50 × 3), `rotmat_camera` (50 × 3 × 3) and `gripper` (50,). Check the decoded gripper convention against the recording. A wrist-branch decode requires the corresponding 4 × 4 transforms, even if you supplied encoded 9D vectors for inference.
 
 ---
 
 ### Invariant F — CFG, Diffusion Hyperparameters, `versal16b` Image Gen & Speed
 
 1. **Classifier-Free Guidance (`cfg_text_scale=4.0`)**:
-   - Always keep `cfg_text_scale=4.0`, `cfg_interval=(0.0, 1.0)`, `cfg_renorm_type="text_channel"`, `timestep_shift=1.0`.
-   - Dropping `cfg_text_scale` to `1.0` noticeably weakens language grounding.
+   - Start with `cfg_text_scale=4.0`, `cfg_interval=(0.0, 1.0)`, `cfg_renorm_type="text_channel"`, `timestep_shift=1.0`.
+   - `cfg_text_scale=1.0` runs only the instruction-conditioned branch.
 2. **Action denoising steps**: Default `num_timesteps=10` (matches training flow schedule and CUDA graph capture).
 3. **`versal16b` Future Image Generation (World Model)**:
    - Defaults: `cfg_text_scale=4.0`, `cfg_img_scale=1.0`, `num_timesteps=30`, `timestep_shift=1.0`, `cfg_renorm_type="text_channel"`.
    - Pass `images={"vit_1": current_rgb, "vit_2": rw_rgb, "vit_3": lw_rgb, "current_image_vae": subtask_start_rgb}` (or `[primary, rw, lw]`, which sets `current_image_vae = primary`).
-4. **Speed reproducibility (`speed_mode="fullgraph"`)**:
-   - Always keep `speed_mode="fullgraph"` on CUDA (enables CUDA graphs, batched CFG, fused norms/SwiGLU/RoPE, GPU FP32 FLUX VAE).
-   - **Warmup before timing**: The first 1–2 inference calls compile Triton/Inductor kernels and capture CUDA graphs; always discard the first 2 calls when measuring control loop latency.
+4. **Action inference mode**:
+   - Use `speed_mode="flash"` for Versal-4B and Versal-9B or `speed_mode="standard"` for Versal-16B. Check the actual mode reported by `predict_action`. If accuracy changes on a different GPU or CUDA stack, compare with Standard on the same recorded input and seed.
+   - **Warmup before timing**: Warm up each input layout and guidance setting until compilation and graph capture finish. Exclude warm-up calls from measurements.
    - Changing the set of present cameras (e.g. toggling `vit_2` between `None` and an image mid-episode) changes token count and triggers graph re-capture; keep camera configuration constant during an episode.
 5. **Control frequency matching**:
-   - Execute the 50-step chunk at the **exact Hz** used during post-training (`action_sampling.target_hz` or native dataset FPS). Mismatched execution Hz speeds up or slows down robot motion proportionally.
+   - Use the effective training rate for the steps you execute. For native sampling use the dataset FPS. For resampling use `target_fps` or the dataset FPS divided by `step`. Replan from fresh observations. Never replay an old chunk.
 
 ---
 
@@ -226,20 +210,20 @@ To give users an immediate browser UI for model loading, CFG tuning (`4.0` defau
 
 ```bash
 python -m web.server \
-  --host 0.0.0.0 \
+  --host 127.0.0.1 \
   --port 7860 \
   --models-root ./checkpoints \
   --autoload ./checkpoints/versal16b \
   --device cuda:0 \
-  --speed fullgraph
+  --speed standard
 ```
 
 REST API endpoints exposed by `web/server.py` (zero external web dependencies):
 - `GET /api/status` — loaded model, VRAM usage, speed backend, default CFG
-- `POST /api/load` — load/switch `versal4b`, `versal9b`, or `versal16b`
+- `POST /api/load` — provide `model_dir` and optionally `speed_mode` (`flash` or `standard`). Omit the mode for the model default.
 - `POST /api/unload` — free GPU memory
 - `POST /api/generate_image` — `versal16b` future-frame generation (`cfg_text_scale=4.0` default)
-- `POST /api/predict_action` — `[50, 38]` action chunk prediction (`cfg_text_scale=4.0` default)
+- `POST /api/predict_action` — supply `primary_image` and `prompt`, with the same calibration and state as the CLI. The response includes the actual `speed_mode` and `[50, 38]` normalized actions.
 
 ---
 
@@ -249,7 +233,7 @@ Before sending predicted actions to a physical robot, an agent MUST verify all 6
 
 1. **Environment check**: `python tools/check_env.py` exits `0` with CUDA + FlashAttention-2 + Triton active.
 2. **Strict checkpoint load**: `VersalEngine(...)` loads with zero missing/unexpected keys and `engine.codec is not None` (`action_stats.json` present).
-3. **Intrinsic & proprio sanity**: Verify `intrinsic_4d[2:4]` is near `[0.0, 0.0]` (NOT `[0.5, 0.5]`), `proprio[0:3]` is in meters (typically `0.2–1.5 m` in front of camera, `z > 0`), and `det(rot6d_to_matrix(proprio[3:9])) ≈ +1.0`.
-4. **Offline replay / open-loop check**: Feed a known validation episode frame (`subtask_start` + `current` + ground-truth `proprio`) and check that `decode_action_chunk(..., branch="camera")` reproduces the ground-truth trajectory within expected position/rotation tolerance (catches BGR/RGB swap, mm/m swap, `T_cam_base` inversion, or wrong Rot6D convention immediately!).
+3. **Intrinsic & proprio sanity**: Verify `intrinsic_4d[2:4]` against the calibrated principal point (zero for centered optics), `proprio[0:3]` is in meters (typically `0.2–1.5 m` in front of camera, `z > 0`), and `det(rot6d_to_matrix(proprio[3:9])) ≈ +1.0`.
+4. **Offline replay / open-loop check**: Feed a known validation episode frame (`subtask_start` + `current` + ground-truth `proprio`) and compare `decode_action_chunk(..., branch="camera")` against recorded targets on active arms. Investigate frame, unit or channel mismatches before deployment.
 5. **CFG sensitivity check**: Run the same observation with `cfg_text_scale=4.0` on two contrasting instructions; verify finite outputs (`np.isfinite(...).all()`) and meaningful instruction-conditioned divergence.
-6. **Warm latency & safety bounds**: Discard 2 warmup calls, confirm steady-state latency meets control loop budget, and enforce workspace bounding box + per-step velocity/delta clamps on the robot controller side.
+6. **Warm latency & safety bounds**: Confirm the steady-state latency fits the control loop. Preserve official emergency stop and drive protections. Check ownership, fresh measured feedback, finite commands and controller limits before dispatch. Hold and replan on an unreached target. Only official cabinet or drive faults are controller faults.

@@ -39,12 +39,12 @@ tags:
 | **Subtask Start Conditioning** | `vit_0` (fixed primary-camera frame captured at subtask start) |
 | **Default Guidance** | `cfg_text_scale = 4.0` (action: 10 steps) |
 | **Min Inference VRAM** | ~12 GB (BF16) |
-| **Warm Inference Latency** | ~187 ms (10 denoising steps, 4 views, `CFG=4.0`, `fullgraph`) |
+| **Default action mode** | Flash |
 
 ### Included Release Files
 
 This repository is **self-contained** for both inference and post-training:
-- Sharded (or single) BF16 `model*.safetensors` + `model.safetensors.index.json`
+- BF16 `model.safetensors` or multiple shards with `model.safetensors.index.json`
 - `versal_config.json` — exact architecture, sequence layout, and default CFG metadata
 - `action_stats.json` — frozen `q01/q99` normalization quantiles (`eef_xyz`, `eef_rot6d`, `eef_xyz_camera`, `eef_rot6d_camera`)
 - Tokenizer, vision config
@@ -76,7 +76,7 @@ This repository is **self-contained** for both inference and post-training:
 ```bash
 git clone https://github.com/LatentVerseTech/Versal.git
 cd Versal
-# See ENVIRONMENT.md for exact PyTorch/CUDA/FlashAttention-2 versions for full speed reproducibility
+# Follow the environment setup in the repository README before downloading weights.
 huggingface-cli download LatentVerseTech/versal4b --local-dir ./checkpoints/versal4b
 ```
 
@@ -84,7 +84,7 @@ huggingface-cli download LatentVerseTech/versal4b --local-dir ./checkpoints/vers
 
 ```bash
 python -m web.server \
-  --host 0.0.0.0 \
+  --host 127.0.0.1 \
   --port 7860 \
   --autoload ./checkpoints/versal4b \
   --device cuda:0
@@ -92,15 +92,18 @@ python -m web.server \
 
 ### 3. CLI Inference (`CFG = 4.0`)
 
+We recommend Flash for faster action prediction. If accuracy changes with your GPU or CUDA version, compare the same recording and seed with `--speed standard` or `speed_mode="standard"`. The `speed_mode` field reports the mode used. The example uses placeholder state and intrinsics for a smoke test. For recorded data supply `--proprio`, `--intrinsic` and any available `--wrist-calibration`. Omit missing wrist views.
+
 ```bash
 python -m inference.cli \
   --model-dir ./checkpoints/versal4b \
-  --task action \
+  --task action --speed flash \
   --image /path/to/camera_front.png \
   --subtask-start /path/to/subtask_start.png \
+  --right-wrist /path/to/right_wrist.png --left-wrist /path/to/left_wrist.png \
   --prompt "pick up the cup and place it on the coaster" \
   --cfg 4.0 \
-  --steps 10 \
+  --steps 10 --seed 42 \
   --output ./action_chunk.json
 ```
 
@@ -111,20 +114,25 @@ import numpy as np
 from PIL import Image
 from inference import VersalEngine
 
-engine = VersalEngine("./checkpoints/versal4b", device="cuda:0", speed_mode="fullgraph")
+engine = VersalEngine("./checkpoints/versal4b", device="cuda:0", speed_mode="flash")
 
 subtask_start_img = Image.open("subtask_start.png").convert("RGB")
 curr_img = Image.open("current_front.png").convert("RGB")
-proprio = np.zeros(20, dtype=np.float32)  # unnormalized primary-camera TCP proprioception
+right_img = Image.open("right_wrist.png").convert("RGB")
+left_img = Image.open("left_wrist.png").convert("RGB")
+# Replace both example poses and gripper values with measured camera-frame state.
+proprio = np.array([0., 0., 0., 1., 0., 0., 0., 1., 0., 0.] * 2, dtype=np.float32)
 
 act_out = engine.predict_action(
-    images={"vit_0": subtask_start_img, "vit_1": curr_img},
+    images={"vit_0": subtask_start_img, "vit_1": curr_img, "vit_2": right_img, "vit_3": left_img},
     prompt="pick up the cup and place it on the coaster",
     intrinsic=[0.8, 0.8, 0.0, 0.0],  # or pass raw 3x3 K matrix
     proprio=proprio,
     cfg_text_scale=4.0,
     num_timesteps=10,
+    seed=42,
 )
+print(act_out["speed_mode"])
 decoded = engine.decode_action_chunk(act_out["actions_normalized"], proprio, branch="camera")
 right_xyz = decoded["right"]["xyz_camera"]      # [50, 3] meters in primary camera frame
 right_rot = decoded["right"]["rotmat_camera"]   # [50, 3, 3] SO(3)
@@ -159,6 +167,6 @@ The post-training launcher automatically transfers the frozen `q01/q99` quantile
 
 ## License
 
-This model and the accompanying Versal codebase are licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Public License (CC BY-NC 4.0)** — see [`LICENSE`](./LICENSE) and [https://creativecommons.org/licenses/by-nc/4.0/](https://creativecommons.org/licenses/by-nc/4.0/).
+This model and the accompanying Versal codebase are licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Public License (CC BY-NC 4.0)** — see [`LICENSE`](https://github.com/LatentVerseTech/Versal/blob/main/LICENSE) and [https://creativecommons.org/licenses/by-nc/4.0/](https://creativecommons.org/licenses/by-nc/4.0/).
 
 For commercial licensing inquiries, please contact **LatentVerseTech**.

@@ -41,7 +41,7 @@ If you are using an AI coding agent to prepare data, post-train, or deploy Versa
 
 ## 1. Environment Setup
 
-See [ENVIRONMENT.md](ENVIRONMENT.md) for the exact CUDA, PyTorch, Triton, FlashAttention-2, and PyLance versions required to reproduce full training and inference speed.
+See [ENVIRONMENT.md](ENVIRONMENT.md) for the tested CUDA, PyTorch, Triton, FlashAttention-2 and PyLance versions. Run the examples from the repository root. Supply your own RGB image files at the example paths.
 
 ```bash
 git clone https://github.com/LatentVerseTech/Versal.git
@@ -52,6 +52,7 @@ conda activate versal
 pip install --index-url https://download.pytorch.org/whl/cu130 torch==2.11.0 torchvision==0.26.0 torchaudio==2.11.0
 pip install -r requirements.txt
 pip install flash-attn==2.8.3 --no-build-isolation
+pip install fla-core==0.5.2  # Flash action inference on Versal-4B and Versal-9B
 python tools/check_env.py
 ```
 
@@ -65,15 +66,15 @@ huggingface-cli download LatentVerseTech/versal16b --local-dir ./checkpoints/ver
 
 ## 2. Interactive HTML Web Studio (Versal-16B Image Generation & Deployment)
 
-Launch the built-in zero-dependency HTML web server to interactively load models, adjust CFG (`default=4.0`) and denoising parameters, upload camera observations, and generate future frames with **`versal16b`** (as well as test action inference on `versal4b`, `versal9b`, and `versal16b`):
+Launch the built-in HTML web server to interactively load models, adjust CFG (`default=4.0`) and denoising parameters, upload camera observations, and generate future frames with **`versal16b`** (as well as test action inference on `versal4b`, `versal9b`, and `versal16b`):
 
 ```bash
-python -m web.server --host 0.0.0.0 --port 7860 --models-root ./checkpoints
+python -m web.server --host 127.0.0.1 --port 7860 --models-root ./checkpoints
 # Or autoload versal16b immediately on startup:
-python -m web.server --host 0.0.0.0 --port 7860 --autoload ./checkpoints/versal16b --device cuda:0
+python -m web.server --host 127.0.0.1 --port 7860 --autoload ./checkpoints/versal16b --device cuda:0
 ```
 
-Then open `http://<host>:7860` in your browser.
+Open `http://127.0.0.1:7860` on the same machine. For a remote GPU server, forward port 7860 over SSH. The Studio has no built-in authentication.
 
 ## 3. Command-Line & Python Inference (Default `CFG = 4.0`)
 
@@ -90,40 +91,61 @@ python -m inference.cli \
   --output ./predicted_future.png
 ```
 
-### Action Inference (`versal4b`, `versal9b`, `versal16b`)
+### Action inference
+
+For **Versal-4B and Versal-9B**, we recommend **Flash** for faster action inference. Both modes use the same checkpoint and return a normalized `50 × 38` action chunk.
+
+| Mode | CLI | Python | When to use it |
+|---|---|---|---|
+| **Flash** | `--speed flash` | `speed_mode="flash"` | Default for 4B and 9B. Reuses visual context across guidance branches and fuses operations in the action sampler. |
+| **Standard** | `--speed standard` | `speed_mode="standard"` | Use for comparison or when Flash produces less accurate predictions on your setup. |
+
+GPU and CUDA versions can affect numerical results. When changing environments, compare both modes on the same recorded observations with the same checkpoint, prompt, calibration, seed, CFG scale and step count. If you see a drop in accuracy with Flash, switch to Standard.
+
+#### Versal-4B and Versal-9B
+
+Use the head image from the start of the subtask, the current head image, and both current wrist images. Keep the start frame fixed until the subtask changes. For 4B, replace `versal9b` with `versal4b` in the command below.
 
 ```bash
 python -m inference.cli \
   --model-dir ./checkpoints/versal9b \
-  --task action \
-  --image ./demo_top.png \
+  --task action --speed flash \
+  --subtask-start ./subtask_start.png --image ./top.png \
+  --right-wrist ./right_wrist.png --left-wrist ./left_wrist.png \
   --prompt "pick up the cup and place it on the tray" \
-  --cfg 4.0 \
-  --steps 10 \
-  --output ./action_chunk.json
+  --cfg 4.0 --steps 10 --seed 42 \
+  --output ./action_flash.npy
 ```
 
-For Versal-16B, provide the current head, right wrist, and left wrist views. The default `fullgraph` mode batches compatible prefix projections, prefetches image transforms, reuses VAE distribution parameters within a request, and shares prefix keys and values across Euler steps. Each CFG branch keeps its own suffix. Missing wrist views and other image layouts use incremental prefix encoding.
+For a paired comparison, run the command again with `--speed standard` and `--output ./action_standard.npy`. The CLI reports the mode actually used in `speed_mode`. In Python, read `result["speed_mode"]` from `predict_action`.
+
+Flash uses the CUDA 13 toolkit (`nvcc`), a C++17 compiler, and `fla-core==0.5.2` in the environment above. The first call builds and caches kernels. The fast path uses four RGB views with the same resized dimensions and the default 10-step schedule. Missing views, partial wrist calibration, unsupported layouts or missing build prerequisites trigger a warning and a switch to Standard. Omit unavailable wrist images.
+
+#### Versal-16B
+
+For Versal-16B, provide the current head, right wrist, and left wrist views. For a multi-step subtask, add `--subtask-start ./subtask_start.png` to condition the VAE on the initial head frame, as in post-training. If omitted, the VAE uses the current head frame. The default `standard` mode batches compatible prefix projections, prefetches image transforms, reuses VAE distribution parameters within a request, and shares prefix keys and values across Euler steps. Each CFG branch keeps its own suffix. Missing wrist views and other image layouts use incremental prefix encoding.
 
 ```bash
 python -m inference.cli \
   --model-dir ./checkpoints/versal16b \
-  --task action --speed fullgraph \
+  --task action --speed standard \
   --image ./top.png --right-wrist ./right_wrist.png --left-wrist ./left_wrist.png \
   --prompt "pick up the cup and place it on the tray" \
   --cfg 4.0 --steps 10 --seed 42 \
   --output ./versal16b_action.npy
 ```
 
-The CLI example uses placeholder intrinsics and proprioception. For recorded observations, supply the matching `--intrinsic` and `--proprio` arrays. The Python API also accepts wrist calibration.
+Both CLI action examples use placeholder intrinsics and proprioception for a smoke test. Do not send these outputs to a robot. For recorded observations, provide `--intrinsic` (four normalized camera parameters) and `--proprio` (20 measured values) as JSON arrays. If available, pass `--wrist-calibration ./wrist.json` with `wrist_extrinsic` and `wrist_intrinsic` objects. Each maps `right` and `left` to the corresponding 9-value extrinsic and 4-value normalized intrinsic vectors.
 
 ### Python API
+
+This example uses the current head frame for both inputs at the start of a subtask. For later observations, include `"current_image_vae": start_image` in the 16B image dictionary. For 4B and 9B, use `"vit_0": start_image` alongside `vit_1`, `vit_2` and `vit_3`.
 
 ```python
 from PIL import Image
 from inference import VersalEngine
 
-engine = VersalEngine("./checkpoints/versal16b", device="cuda:0", speed_mode="fullgraph")
+engine = VersalEngine("./checkpoints/versal16b", device="cuda:0", speed_mode="standard")
 
 # 1. Versal-16B future image generation (default cfg_text_scale=4.0)
 img_out = engine.generate_image(
@@ -166,42 +188,50 @@ Pretraining datasets are not included in this repository. To adapt your own robo
 ### Quick Synthetic Verification Dataset
 
 ```bash
-python tools/build_verse_dataset.py --output /tmp/versal_demo_dataset --synthetic --overwrite
+DEMO_DIR="$(mktemp -d)"
+python tools/build_verse_dataset.py --output "$DEMO_DIR/data" --synthetic
+sed -e "s|/path/to/your/verse_dataset|$DEMO_DIR/data|" \
+    -e 's/640, 480/256, 256/g' configs/datasets/example_dataset.yaml > "$DEMO_DIR/datasets.yaml"
+export DATASET_LIST_FILE="$DEMO_DIR/datasets.yaml"
+python -m data.verse.action_dimensions --dataset-config configs/datasets/posttrain_versal_vla.yaml --dataset-group verse_posttrain
+python -m data.verse.prepare_unified_stats --dataset-config configs/datasets/posttrain_versal_vla.yaml \
+  --dataset-group verse_posttrain --output "$DEMO_DIR/smoke_stats.json"
 ```
 
 ### Launch Post-Training
 
-Create a dataset inventory YAML based on `configs/datasets/example_dataset.yaml`, then launch any of the three models:
+Create `configs/datasets/my_datasets.yaml` for your data from `configs/datasets/example_dataset.yaml`. Set each camera size to match its stored frames. Use an absolute inventory path because the loader resolves relative inventory paths from the base YAML directory. Choose one launcher below.
 
 ```bash
 # Versal-4B
 MODEL_PATH=./checkpoints/versal4b \
-DATASET_LIST_FILE=./configs/datasets/my_datasets.yaml \
+DATASET_LIST_FILE="$PWD/configs/datasets/my_datasets.yaml" \
   bash scripts/posttrain_versal4b.sh
 
 # Versal-9B
 MODEL_PATH=./checkpoints/versal9b \
-DATASET_LIST_FILE=./configs/datasets/my_datasets.yaml \
+DATASET_LIST_FILE="$PWD/configs/datasets/my_datasets.yaml" \
   bash scripts/posttrain_versal9b.sh
 
 # Versal-16B (World Model + Action)
 MODEL_PATH=./checkpoints/versal16b \
-DATASET_LIST_FILE=./configs/datasets/my_datasets.yaml \
+DATASET_LIST_FILE="$PWD/configs/datasets/my_datasets.yaml" \
   bash scripts/posttrain_versal16b.sh
 ```
 
-Each launcher automatically transfers the pretrained checkpoint's frozen normalization quantiles (`data/verse/transfer_stats.py`) and enables all validated FSDP, Triton, and FlashAttention training kernels.
+Use a separate run directory for each dataset and model. On a fresh run the launchers transfer the frozen quantiles from `$MODEL_PATH/action_stats.json` if present. Verify that file before starting. A launcher can compute new statistics when the file is missing or reuse an existing run's cache. See the post-training skill for the validation commands.
 
 ## 5. Exporting Self-Contained BF16 Release Checkpoints
 
-To package a training checkpoint into a sanitized, self-contained BF16 directory suitable for HuggingFace distribution (stripping optimizer states and any dataset inventory metadata):
+Use a saved step from your run and a fresh output directory. The example below uses the default 9B run name and step 20000. Keep the downloaded base model separate. The exporter copies its tokenizer and model configuration and omits optimizer state and the dataset inventory.
 
 ```bash
 python tools/export_checkpoint.py \
   --model-name versal9b \
-  --checkpoint /path/to/training_run/0500000 \
-  --base-model /path/to/Qwen3.5-9B \
-  --output ./checkpoints/versal9b
+  --checkpoint ./outputs/versal9b_posttrain/checkpoints/0020000 \
+  --base-model ./checkpoints/versal9b \
+  --stats ./outputs/versal9b_posttrain/action_stats.json \
+  --output ./releases/versal9b_posttrain
 ```
 
 ## License

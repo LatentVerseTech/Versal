@@ -32,22 +32,28 @@ pip install -r requirements.txt
 # 3. Install FlashAttention-2 compiled against the installed PyTorch & CUDA toolkit
 pip install flash-attn==2.8.3 --no-build-isolation
 
-# 4. (Recommended for peak versal4b/versal9b training throughput) Install varlen GDN kernels
-pip install causal-conv1d flash-linear-attention --no-build-isolation
+# 4. Flash action inference on Versal-4B and Versal-9B
+pip install fla-core==0.5.2
+# Optional training kernels for these models. Keep the matching core version.
+# pip install causal-conv1d flash-linear-attention fla-core==0.5.2 --no-build-isolation
 
 # 5. Verify environment and speed kernels
 python tools/check_env.py
 ```
 
-> **Note on CUDA 12.x systems**: If your driver uses CUDA 12.4/12.6/12.8 instead of 13.0, install the matching `torch` CUDA wheel and build/install `flash-attn==2.8.3` against that exact Torch/CUDA combination. Always re-run `python tools/check_env.py` to confirm every fast kernel is active.
+> **Note on CUDA 12.x systems**: If your driver uses CUDA 12.4/12.6/12.8 instead of 13.0, install the matching `torch` CUDA wheel and build/install `flash-attn==2.8.3` against that exact Torch/CUDA combination. Run `python tools/check_env.py` to check imports and device support. Confirm the actual action mode in the `speed_mode` field of a prediction.
 
 ## 3. Speed-Critical Runtime Flags
 
 All post-training launchers (`scripts/posttrain_versal*.sh`) and the inference engine (`inference/loader.py`) enable these flags by default.
 
-### Inference Speed Stack (Default: `speed_mode="fullgraph"`, `cfg=4.0`)
+### Action inference
+
+Use `speed_mode="flash"` (default on 4B/9B) or `speed_mode="standard"` (default on 16B). For Flash, use the matching CUDA 13 toolkit, a C++17 compiler and `pip install fla-core==0.5.2`. The build cache is stored under `$XDG_CACHE_HOME/versal/flash` or `$HOME/.cache/versal/flash`.
+
+### Standard inference
 - **CUDA Graph Action Sampler (`inference/action_graph.py`)**: Captures the complete Euler denoising loop + batched 2-branch CFG (`inference/cfg_batch.py`) + vision/prefix encoders into bounded CUDA graphs.
-- **Fused Inference Kernels (`inference/inference_kernels.py`)**: `torch.compile(fullgraph=True)` RMSNorm / GatedNorm and shared AdaLN time projection across denoising tokens.
+- **Fused Inference Kernels (`inference/inference_kernels.py`)**: `torch.compile` RMSNorm / GatedNorm and shared AdaLN time projection across denoising tokens.
 - **Dense Combined ACT Decoder (`inference/act_decoder.py`)**: Runs `versal16b` action + condition tokens through a single dense FFN/attention pass.
 - **Packed Prefix Encoding (`UAM_QWEN35_PACK_PREFIX=1`)**: Packs all ViT views into one prefix forward pass on `versal4b` / `versal9b`.
 - **GPU FP32 FLUX VAE (`versal16b`)**: Runs VAE encode/decode on GPU and skips redundant VAE encoding on `pure_noise` slots.
@@ -57,7 +63,7 @@ All post-training launchers (`scripts/posttrain_versal*.sh`) and the inference e
   - `UAM_REPEAT_FLASH_ATTENTION=1`, `UAM_QWEN35_TRAIN_KERNELS=batched`, `UAM_QWEN35_TRAIN_GDN=varlen`
   - `UAM_QWEN35_TRAIN_FUSED_NORM=1`, `UAM_QWEN35_TRAIN_ROUTING=1`, `UAM_QWEN35_GVA=1`, `UAM_QWEN35_SCAN_PARTITION=1`
   - `UAM_QWEN35_LOCAL_GDN=1`, `UAM_QWEN35_COMPACT_ADALN=1`, `UAM_QWEN35_DENSE_ADALN=1`, `UAM_QWEN35_FUSED_PARTITION=1`, `UAM_QWEN35_FUSED_SWIGLU=1`
-  - `UAM_FSDP_WRAP=root` (1 node) / `layer` (multi-node)
+  - `UAM_FSDP_WRAP=root` (single node with multiple GPUs) / `layer` (one GPU or multiple nodes)
 - **Versal-16B**:
   - `UAM_REPEAT_FLASH_ATTENTION=1`, `UAM_BAGEL_FUSED_NORM=1`, `UAM_BAGEL_FUSED_SWIGLU=1`, `UAM_BAGEL_FUSED_ROPE=1`
   - `UAM_BAGEL_FUSED_PARTITION=1`, `UAM_BAGEL_PERSISTENT_ROUTES=1`, `UAM_BAGEL_DENSE_ADALN=1`

@@ -22,8 +22,8 @@ Follow this exact 6-stage pipeline; never skip validation stages:
    - `versal4b`: `scripts/posttrain_versal4b.sh`
    - `versal9b`: `scripts/posttrain_versal9b.sh`
    - `versal16b`: `scripts/posttrain_versal16b.sh`
-5. **Monitor loss & step timing**: verify `data` time `< 5 ms`, finite `act_mse` (and `mse` for `versal16b`), and steady loss decrease across all active slots.
-6. **Export sanitized BF16 checkpoint & run round-trip inference verification**: `tools/export_checkpoint.py` -> `python -m inference.cli --cfg 4.0`.
+5. **Monitor loss & step timing**: check data loading times, finite `act_mse` (and `mse` for `versal16b`) and loss trends across active slots.
+6. **Export sanitized BF16 checkpoint & run round-trip inference verification**: use the export and replay commands in §4.
 
 ---
 
@@ -67,9 +67,9 @@ Both model families rely heavily on `subtask_start` / `subtask_end` frames defin
 4. **Intrinsics & optional wrist calibration**:
    - Primary `intrinsic` (`normalized_pinhole_4d`): requires 3×3 row-major `K` + `image_size: [W, H]` -> encoded as `[fx/W, fy/H, 2*cx/W - 1, 2*cy/H - 1]`.
    - Optional `wrist_extrinsic_{right,left}`: 4×4 `T_camera_tcp` (TCP -> wrist camera optical frame); set `key: null` if unavailable.
-   - Note: With `wrist_camera_relative: true`, wrist-frame action slots (`0..19`) require valid `wrist_extrinsic_{side}` to be supervised; camera-frame action slots (`20..37`) are always supervised from primary-camera poses even without wrist extrinsics. At deployment, use `branch="camera"` if your robot has no wrist extrinsics!
+   - Note: With `wrist_camera_relative: true`, wrist-frame pose slots (`0..8` and `10..18`) require valid `wrist_extrinsic_{side}` to be supervised; camera-frame pose slots (`20..37`) and shared grippers (`9`, `19`) remain available for active arms without wrist extrinsics. At deployment, use `branch="camera"` if your robot has no wrist extrinsics!
 5. **Action frequency (`action_sampling`)**:
-   - Set `action_sampling: {mode: none}` to train at the dataset's native `target_fps`, OR `action_sampling: {mode: target_hz, target_hz: 15.0}` (or `30.0`) to resample actions to a uniform control rate.
+   - Set `action_sampling: {mode: none}` to train at the dataset's native `target_fps`, OR `action_sampling: {mode: interpolate, target_fps: 15.0}` to resample actions to a uniform control rate.
    - **Record this exact Hz** — deployment MUST execute chunks at the same frequency!
 
 ---
@@ -78,29 +78,27 @@ Both model families rely heavily on `subtask_start` / `subtask_end` frames defin
 
 > **CRITICAL RULE**: When post-training from a released Versal checkpoint (`versal4b`, `versal9b`, `versal16b`), **ALWAYS reuse the pretrained checkpoint's frozen `q01/q99` quantiles**!
 
-- `scripts/posttrain_versal{4b,9b,16b}.sh` does this **automatically** via `data.verse.transfer_stats` whenever `${MODEL_PATH}/action_stats.json` exists:
-  ```bash
-  python -m data.verse.transfer_stats \
-    --pretrained-stats "${MODEL_PATH}/action_stats.json" \
-    --dataset-config configs/datasets/posttrain_versal_vla.yaml \
-    --dataset-group verse_posttrain \
-    --output "${RUN_DIR}/action_stats.json"
-  ```
-- **Why**: The Action Expert's learned velocity field is calibrated to the pretrained `q01/q99` scale of all 4 groups (`eef_xyz`, `eef_rot6d`, `eef_xyz_camera`, `eef_rot6d_camera`). Recomputing `q01/q99` on a narrow single-task dataset shrinks `(q99 - q01)`, silently rescaling velocities and causing unstable training or overshoot!
-- **When to set `RECOMPUTE_STATS=1`**: Only if you intentionally train a brand-new embodiment with a drastically different physical motion scale from scratch. If you do recompute, you MUST pass the new `action_stats.json` to `tools/export_checkpoint.py --stats ...` and deploy with it.
-- **Pre-flight validation commands** (run before GPU launch):
-  ```bash
-  python -m data.verse.action_dimensions \
-    --dataset-config configs/datasets/posttrain_versal_vla.yaml \
-    --dataset-group verse_posttrain
-  # Expected stdout: 38 20
+The launchers reuse existing run statistics. For a fresh run they transfer `$MODEL_PATH/action_stats.json` if present and otherwise compute statistics from the dataset. Check the file first to preserve the pretrained scale. Use a new run directory when changing the model or dataset.
 
-  python -m data.verse.prepare_unified_stats \
-    --dataset-config configs/datasets/posttrain_versal_vla.yaml \
-    --dataset-group verse_posttrain \
-    --output outputs/my_run/action_stats.json \
-    --check-only
-  ```
+Run this example from the repository root in one shell. Use the same checkpoint, inventory and run directory for training. The 4B and 9B models share the VLA configuration. For 16B set `CONFIG=configs/datasets/posttrain_versal16b.yaml` and select its checkpoint and a separate run directory.
+
+```bash
+export DATASET_LIST_FILE="$PWD/configs/datasets/my_datasets.yaml"
+MODEL_PATH="$PWD/checkpoints/versal9b"
+CONFIG=configs/datasets/posttrain_versal_vla.yaml
+RUN_DIR="$PWD/outputs/my_task_versal9b"
+python -m data.verse.action_dimensions --dataset-config "$CONFIG" --dataset-group verse_posttrain
+# Expected output is 38 20
+python -m data.verse.transfer_stats \
+  --pretrained-stats "$MODEL_PATH/action_stats.json" \
+  --dataset-config "$CONFIG" --dataset-group verse_posttrain \
+  --output "$RUN_DIR/action_stats.json"
+python -m data.verse.prepare_unified_stats \
+  --dataset-config "$CONFIG" --dataset-group verse_posttrain \
+  --output "$RUN_DIR/action_stats.json" --check-only
+```
+
+The check validates an existing cache. If intentionally learning new scales, use `RECOMPUTE_STATS=1` in a fresh run directory and pass the resulting `action_stats.json` to the exporter. Changing quantiles changes the physical meaning of normalized actions.
 
 ---
 
@@ -116,15 +114,15 @@ Do **NOT** break these training defaults unless you have a verified reason:
 | `--action_hidden_size` / `--action_intermediate_size` | `1024` / `4096` | `0` / `3584` | Exact dense Action Expert width |
 | `--tie_word_embeddings` | `True` | `False` | Strict weight tying match |
 | `--visual_gen` | `False` | `True` | Enables FLUX-VAE World Model loss on 16B |
-| `--text_cond_dropout_prob` | **`0.1`** | **`0.1`** | **CRITICAL**: Keeps `CFG=4.0` working after post-training! Setting `0.0` collapses CFG! |
+| `--text_cond_dropout_prob` | **`0.1`** | **`0.1`** | Train both text-conditioned and text-free branches for guidance. |
 | `--action_flow_sampling` | `beta` | `beta` | Matches pretrained flow-matching noise schedule |
 | `--action_noise_repeats` / `--action_repeat_sampling` | `8` / `combined` | `8` / `combined` | Amortizes VLM/vision prefix across 8 action noise draws |
 | `--vlm_lr` / `--wm_lr` / `--action_lr` | `1e-5` / — / `1e-4` | `1e-5` / `1e-5` / `1e-4` | Preserves VLM/WM representations while adapting actions fast |
 | `--lr_scheduler` / `--min_lr` / `--warmup_steps` | `cosine` / `1e-6` / `500` | `cosine` / `1e-6` / `500` | Stable convergence on small or large post-training sets |
 
 **Weight loading rules (`train/posttrain.py`)**:
-- **Starting from a released HF folder** (`MODEL_PATH=/path/to/versal9b`, which contains `versal_config.json` + `model.safetensors`): `posttrain.py` auto-detects `versal_config.json` and loads `model.safetensors` as initial weights automatically (`RESUME_FROM` not needed).
-- **Resuming a paused post-training run**: keep `AUTO_RESUME=True` pointing to the same `RUN_DIR` (resumes weights + optimizer + scheduler + dataloader state), OR pass `RESUME_FROM=/path/to/ckpt_step` with `RESUME_MODEL_ONLY=True` to start a new schedule from those weights.
+- **Starting from a released HF folder** (`MODEL_PATH=/path/to/versal9b`, which contains `versal_config.json` and either `model.safetensors` or `model.safetensors.index.json`): `posttrain.py` auto-detects `versal_config.json` and loads `model.safetensors` as initial weights automatically (`RESUME_FROM` not needed).
+- **Resuming a paused post-training run**: keep `AUTO_RESUME=True` pointing to the same `RUN_DIR` (resumes weights + optimizer + scheduler + dataloader state), or use `AUTO_RESUME=False RESUME_FROM=/path/to/ckpt_step RESUME_MODEL_ONLY=True` in a fresh run directory to start a new schedule from those weights.
 
 ---
 
@@ -148,7 +146,7 @@ All three launchers (`scripts/posttrain_versal{4b,9b,16b}.sh`) pre-enable the ex
    TOTAL_STEPS=10000 SAVE_EVERY=2000 \
      bash scripts/posttrain_versal9b.sh
 
-   # Multi-node (set NNODES, NODE_RANK, MASTER_ADDR, MASTER_PORT)
+   # Run on both nodes with a shared output directory. Set NODE_RANK to 1 on the second node.
    NNODES=2 NODE_RANK=0 MASTER_ADDR=10.0.0.1 MASTER_PORT=29500 \
    MODEL_PATH=/path/to/versal16b \
    DATASET_LIST_FILE=/path/to/my_datasets.yaml \
@@ -157,9 +155,9 @@ All three launchers (`scripts/posttrain_versal{4b,9b,16b}.sh`) pre-enable the ex
    ```
 
 2. **Single-GPU (1×80/96GB) Quick Finetuning / Smoke Verification**:
-   - `scripts/posttrain_versal4b.sh` / `9b.sh` automatically switch `UAM_FSDP_WRAP=layer` when `NPROC_PER_NODE=1` to avoid monolithic flat-gradient spikes.
+   - `scripts/posttrain_versal4b.sh` / `scripts/posttrain_versal9b.sh` automatically switch `UAM_FSDP_WRAP=layer` when `NPROC_PER_NODE=1` to avoid monolithic flat-gradient spikes.
    ```bash
-   # Versal-4B on 1x96GB GPU (full finetune)
+   # Versal-4B single-GPU example. Adjust the token budget for available memory.
    CUDA_VISIBLE_DEVICES=0 NPROC_PER_NODE=1 \
    MODEL_PATH=/path/to/versal4b \
    DATASET_LIST_FILE=/path/to/my_datasets.yaml \
@@ -169,7 +167,7 @@ All three launchers (`scripts/posttrain_versal{4b,9b,16b}.sh`) pre-enable the ex
    NUM_WORKERS=4 TOTAL_STEPS=2000 SAVE_EVERY=500 \
      bash scripts/posttrain_versal4b.sh
 
-   # Versal-16B on 1x96GB GPU (freeze LLM+ViT, train Action Expert + WM heads with CPU offload)
+   # Versal-16B memory test with CPU offload. Freezing the language model also freezes its expert layers.
    CUDA_VISIBLE_DEVICES=0 NPROC_PER_NODE=1 STAGE_MODEL_ON_GPU=0 \
    MODEL_PATH=/path/to/versal16b \
    DATASET_LIST_FILE=/path/to/my_datasets.yaml \
@@ -215,13 +213,14 @@ python tools/export_checkpoint.py \
   --dtype bf16
 ```
 
-Immediately run a round-trip inference verification on the exported directory (see **`skills/versal-inference-deploy/SKILL.md`**):
+Run this four-view smoke test on the exported 9B directory. Check that the printed `speed_mode` is `flash`. Use `--speed standard` to compare on the same inputs. To evaluate predictions, supply measured `--proprio`, `--intrinsic` and any available `--wrist-calibration` as described in the README and `skills/versal-inference-deploy/SKILL.md`.
 
 ```bash
 python -m inference.cli \
   --model-dir releases/my_task_versal9b \
-  --task action \
-  --image /path/to/test_frame.png \
+  --task action --speed flash \
+  --subtask-start ./subtask_start.png --image ./top.png \
+  --right-wrist ./right_wrist.png --left-wrist ./left_wrist.png \
   --prompt "your task instruction" \
-  --cfg 4.0
+  --cfg 4.0 --steps 10 --seed 42 --output ./replay.npy
 ```

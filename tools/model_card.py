@@ -20,7 +20,6 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
         "vit_patch": "32 (max area 65,536)",
         "action_expert": "hidden=1024, intermediate=4096, AdaLN, beta flow sampling",
         "subtask_slot": "`vit_0` (fixed primary-camera frame captured at subtask start)",
-        "latency": "~187 ms (10 denoising steps, 4 views, `CFG=4.0`, `fullgraph`)",
         "posttrain_script": "scripts/posttrain_versal4b.sh",
         "tags": ["robotics", "vla", "versal", "action-prediction", "flow-matching", "manipulation"],
     },
@@ -35,7 +34,6 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
         "vit_patch": "32 (max area 65,536)",
         "action_expert": "hidden=1024, intermediate=4096, AdaLN, beta flow sampling",
         "subtask_slot": "`vit_0` (fixed primary-camera frame captured at subtask start)",
-        "latency": "~202 ms (10 denoising steps, 4 views, `CFG=4.0`, `fullgraph`)",
         "posttrain_script": "scripts/posttrain_versal9b.sh",
         "tags": ["robotics", "vla", "versal", "action-prediction", "flow-matching", "manipulation"],
     },
@@ -50,7 +48,6 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
         "vit_patch": "14 ViT / 16 VAE (max area 65,536)",
         "action_expert": "shared MoT width, intermediate=3584, AdaLN, beta flow sampling",
         "subtask_slot": "`current_image_vae` (clean FLUX-VAE frame captured at subtask start)",
-        "latency": "~403 ms (Action, 10 steps) / ~2.2 s (Image Gen, 30 steps, 256×256, `CFG=4.0`, `fullgraph`)",
         "posttrain_script": "scripts/posttrain_versal16b.sh",
         "tags": [
             "robotics",
@@ -94,7 +91,7 @@ python -m inference.cli \\
         py_wm_block = """
 # Future subgoal image generation (default cfg_text_scale=4.0, cfg_img_scale=1.0, 30 steps)
 wm_out = engine.generate_image(
-    images={"vit_1": curr_img, "current_image_vae": subtask_start_img},
+    images={"vit_1": curr_img, "vit_2": right_img, "vit_3": left_img, "current_image_vae": subtask_start_img},
     prompt="pick up the cup and place it on the coaster",
     cfg_text_scale=4.0,
     num_timesteps=30,
@@ -102,10 +99,16 @@ wm_out = engine.generate_image(
 wm_out["image"].save("future_subgoal.png")
 """
 
-    subtask_img_dict = (
-        '{"vit_1": curr_img, "current_image_vae": subtask_start_img}'
+    action_mode = "standard" if s["visual_gen"] else "flash"
+    mode_note = (
+        "Versal-16B uses Standard for action prediction."
         if s["visual_gen"]
-        else '{"vit_0": subtask_start_img, "vit_1": curr_img}'
+        else "We recommend Flash for faster action prediction. If accuracy changes with your GPU or CUDA version, compare the same recording and seed with `--speed standard` or `speed_mode=\"standard\"`. The `speed_mode` field reports the mode used."
+    )
+    subtask_img_dict = (
+        '{"vit_1": curr_img, "vit_2": right_img, "vit_3": left_img, "current_image_vae": subtask_start_img}'
+        if s["visual_gen"]
+        else '{"vit_0": subtask_start_img, "vit_1": curr_img, "vit_2": right_img, "vit_3": left_img}'
     )
 
     return f"""---
@@ -144,12 +147,12 @@ tags:
 | **Subtask Start Conditioning** | {s["subtask_slot"]} |
 | **Default Guidance** | `cfg_text_scale = 4.0` (action: 10 steps{" / image gen: 30 steps" if s["visual_gen"] else ""}) |
 | **Min Inference VRAM** | {s["vram"]} |
-| **Warm Inference Latency** | {s["latency"]} |
+| **Default action mode** | {action_mode.title()} |
 
 ### Included Release Files
 
 This repository is **self-contained** for both inference and post-training:
-- Sharded (or single) BF16 `model*.safetensors` + `model.safetensors.index.json`
+- BF16 `model.safetensors` or multiple shards with `model.safetensors.index.json`
 - `versal_config.json` — exact architecture, sequence layout, and default CFG metadata
 - `action_stats.json` — frozen `q01/q99` normalization quantiles (`eef_xyz`, `eef_rot6d`, `eef_xyz_camera`, `eef_rot6d_camera`)
 - Tokenizer, vision config{", and FLUX VAE (`ae.safetensors`)" if s["visual_gen"] else ""}
@@ -181,7 +184,7 @@ This repository is **self-contained** for both inference and post-training:
 ```bash
 git clone https://github.com/LatentVerseTech/Versal.git
 cd Versal
-# See ENVIRONMENT.md for exact PyTorch/CUDA/FlashAttention-2 versions for full speed reproducibility
+# Follow the environment setup in the repository README before downloading weights.
 huggingface-cli download {s["repo_id"]} --local-dir ./checkpoints/{model_name}
 ```
 
@@ -189,7 +192,7 @@ huggingface-cli download {s["repo_id"]} --local-dir ./checkpoints/{model_name}
 
 ```bash
 python -m web.server \\
-  --host 0.0.0.0 \\
+  --host 127.0.0.1 \\
   --port 7860 \\
   --autoload ./checkpoints/{model_name} \\
   --device cuda:0
@@ -197,15 +200,18 @@ python -m web.server \\
 
 ### 3. CLI Inference (`CFG = 4.0`)
 
+{mode_note} The example uses placeholder state and intrinsics for a smoke test. For recorded data supply `--proprio`, `--intrinsic` and any available `--wrist-calibration`. Omit missing wrist views.
+
 ```bash
 python -m inference.cli \\
   --model-dir ./checkpoints/{model_name} \\
-  --task action \\
+  --task action --speed {action_mode} \\
   --image /path/to/camera_front.png \\
   --subtask-start /path/to/subtask_start.png \\
+  --right-wrist /path/to/right_wrist.png --left-wrist /path/to/left_wrist.png \\
   --prompt "pick up the cup and place it on the coaster" \\
   --cfg 4.0 \\
-  --steps 10 \\
+  --steps 10 --seed 42 \\
   --output ./action_chunk.json
 ```
 {wm_section}
@@ -216,11 +222,14 @@ import numpy as np
 from PIL import Image
 from inference import VersalEngine
 
-engine = VersalEngine("./checkpoints/{model_name}", device="cuda:0", speed_mode="fullgraph")
+engine = VersalEngine("./checkpoints/{model_name}", device="cuda:0", speed_mode="{action_mode}")
 
 subtask_start_img = Image.open("subtask_start.png").convert("RGB")
 curr_img = Image.open("current_front.png").convert("RGB")
-proprio = np.zeros(20, dtype=np.float32)  # unnormalized primary-camera TCP proprioception
+right_img = Image.open("right_wrist.png").convert("RGB")
+left_img = Image.open("left_wrist.png").convert("RGB")
+# Replace both example poses and gripper values with measured camera-frame state.
+proprio = np.array([0., 0., 0., 1., 0., 0., 0., 1., 0., 0.] * 2, dtype=np.float32)
 
 act_out = engine.predict_action(
     images={subtask_img_dict},
@@ -229,7 +238,9 @@ act_out = engine.predict_action(
     proprio=proprio,
     cfg_text_scale=4.0,
     num_timesteps=10,
+    seed=42,
 )
+print(act_out["speed_mode"])
 decoded = engine.decode_action_chunk(act_out["actions_normalized"], proprio, branch="camera")
 right_xyz = decoded["right"]["xyz_camera"]      # [50, 3] meters in primary camera frame
 right_rot = decoded["right"]["rotmat_camera"]   # [50, 3, 3] SO(3)
@@ -264,7 +275,7 @@ The post-training launcher automatically transfers the frozen `q01/q99` quantile
 
 ## License
 
-This model and the accompanying Versal codebase are licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Public License (CC BY-NC 4.0)** — see [`LICENSE`](./LICENSE) and [https://creativecommons.org/licenses/by-nc/4.0/](https://creativecommons.org/licenses/by-nc/4.0/).
+This model and the accompanying Versal codebase are licensed under the **Creative Commons Attribution-NonCommercial 4.0 International Public License (CC BY-NC 4.0)** — see [`LICENSE`](https://github.com/LatentVerseTech/Versal/blob/main/LICENSE) and [https://creativecommons.org/licenses/by-nc/4.0/](https://creativecommons.org/licenses/by-nc/4.0/).
 
 For commercial licensing inquiries, please contact **LatentVerseTech**.
 """

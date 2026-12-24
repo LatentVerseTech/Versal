@@ -17,7 +17,7 @@ All three open-source Versal checkpoints (`versal4b`, `versal9b`, `versal16b`) u
 | `3–8` | Action: Right EEF ΔRot6D | Frozen chunk-start wrist-camera frame (first 2 rows of ΔR) | `eef_rot6d` (q01–q99) |
 | `9` | Action: Right Gripper | Identity, clipped to `[0.0, 1.0]` | `none` |
 | `10–12` | Action: Left EEF ΔXYZ | Frozen chunk-start wrist-camera frame (meters) | `eef_xyz` (q01–q99) |
-| `13–18` | Action: Left EEF ΔRot6D | Frozen chunk-start wrist-camera frame (first 2 cols of ΔR) | `eef_rot6d` (q01–q99) |
+| `13–18` | Action: Left EEF ΔRot6D | Frozen chunk-start wrist-camera frame (first 2 rows of ΔR) | `eef_rot6d` (q01–q99) |
 | `19` | Action: Left Gripper | Identity, clipped to `[0.0, 1.0]` | `none` |
 | `20–22` | Action: Right EEF ΔXYZ | Primary-camera frame (meters) | `eef_xyz_camera` (q01–q99) |
 | `23–28` | Action: Right EEF ΔRot6D | Primary-camera frame | `eef_rot6d_camera` (q01–q99) |
@@ -31,6 +31,8 @@ Proprioception (`proprio_dim=20`) occupies dimensions `0–19` in the **primary 
 - `10–12`: Left EEF XYZ (optional for single-arm robots; leave `key: null`)
 - `13–18`: Left EEF Rot6D (optional for single-arm robots)
 - `19`: Left Gripper (optional for single-arm robots)
+
+For both arms encode every rotation using the first two rows in row-major order, including both camera-frame deltas. With a nonzero TCP offset, use the TCP position for the model inputs and targets.
 
 Single-arm robots simply bind `right_*` slots and leave `left_*` keys as `null` — the loss mask automatically masks inactive dimensions.
 
@@ -53,7 +55,7 @@ Single-arm robots simply bind `right_*` slots and leave `left_*` keys as `null` 
 
 ## 3. Required VerseFlow Lance Directory Layout
 
-Every dataset directory must contain four files (see `tools/build_verse_dataset.py` for a complete working reference):
+Each dataset has one manifest and three Lance tables (see `tools/build_verse_dataset.py` for a complete working reference):
 
 ```text
 my_dataset/
@@ -65,50 +67,53 @@ my_dataset/
 
 ### Mandatory Table Invariants
 - `global_index == from_global_index + frame_index` for every frame in every episode.
-- `episodes.lance` columns: `episode_index` (int64), `length` (int64), `from_global_index` (int64), `task` (string), `videos` (list of `{camera_key, video_index, from_timestamp, to_timestamp}`), and optional `segments` (list of `{segment_index, start_frame_index, end_frame_index, concise_caption, detail_caption}`).
+- `episodes.lance` columns: `episode_index` (int64), `length` (int64), `from_global_index` (int64), `task` (string), `videos` (list of `{camera_key, video_index, from_timestamp, to_timestamp}`), and `segments` for subtask supervision (list of `{segment_index, start_frame_index, end_frame_index, concise_caption, detail_caption}`).
 - `videos.lance` stores `video_bytes` with PyArrow field metadata `{"lance-encoding:blob": "true"}` containing standard MP4/H.264/MPEG4/AV1 streams decodable by PyAV.
 - `info.json` must pin `lance_versions: {"frames": <int>, "episodes": <int>, "videos": <int>}` and `target_fps`.
 
 ## 4. Configuring Your Dataset Inventory YAML
 
 Create a dataset list YAML based on `configs/datasets/example_dataset.yaml`:
-- Set `data_dir` to your VerseFlow Lance directory.
+- Set `data_dir` to your VerseFlow Lance directory. Relative data paths resolve from the inventory. Relative inventory paths resolve from the base configuration directory.
 - Map `vit_1` (required primary camera), optional `vit_2` (right wrist), optional `vit_3` (left wrist).
 - Map `instruction` (`concise_key`, `detail_key`, and/or `instruction_key`).
 - Map `intrinsic` (`key` and `image_size`), plus optional `wrist_extrinsic_*` / `wrist_intrinsic_*`.
 - Map only the slots your robot provides under `unified_action_args.slot_config.slots` (inherit `indices`, `encoding`, `target`, `relation`, `normalization` from the base post-training YAML).
-- Configure `unified_action_args.action_sampling` (`mode: none` for native FPS, or `mode: target_hz` with `target_hz: 15.0` / `30.0`).
+- Configure `unified_action_args.action_sampling` using `{mode: none}` for native FPS, `{mode: stride, step: 2}` for every second frame or `{mode: interpolate, target_fps: 15.0}` to sample at 15 Hz. Use one of `step` or `target_fps` for resampling. Record the resulting rate for deployment.
 
 ## 5. Normalization Statistics for Post-Training
 
-When post-training from a released Versal checkpoint (`versal4b`, `versal9b`, or `versal16b`), **reuse the checkpoint's frozen pretrained normalization quantiles** via `data/verse/transfer_stats.py` so action scales stay aligned with pretrained weights:
+For post-training, reuse the quantiles from the release that supplies the weights. Run from the repository root with a prepared inventory and a fresh output path. This example uses 4B. For 9B change the checkpoint path. For 16B also change `CONFIG` to `configs/datasets/posttrain_versal16b.yaml`.
 
 ```bash
+export DATASET_LIST_FILE="$PWD/configs/datasets/my_datasets.yaml"
+CONFIG=configs/datasets/posttrain_versal_vla.yaml
+STATS=outputs/my_posttrain_run/action_stats.json
 python -m data.verse.transfer_stats \
-  --pretrained-stats /path/to/versal4b/action_stats.json \
-  --dataset-config configs/datasets/posttrain_versal_vla.yaml \
+  --pretrained-stats ./checkpoints/versal4b/action_stats.json \
+  --dataset-config "$CONFIG" \
   --dataset-group verse_posttrain \
-  --output outputs/my_posttrain_run/action_stats.json
+  --output "$STATS"
 ```
 
 If you need to compute fresh quantiles directly on your dataset (e.g., training a custom action scale from scratch):
 
 ```bash
 python -m data.verse.prepare_unified_stats \
-  --dataset-config configs/datasets/posttrain_versal_vla.yaml \
+  --dataset-config "$CONFIG" \
   --dataset-group verse_posttrain \
-  --output outputs/my_posttrain_run/action_stats.json
+  --output outputs/from_scratch/action_stats.json
 ```
 
 ## 6. Pre-Training Validation Checklist
 
-Before launching GPU post-training, always run:
+With the variables from §5, check the same inventory, base configuration and statistics used for training. For a from-scratch run, set `STATS` to the newly computed file first.
 1. **Dimension check**:
-   `python -m data.verse.action_dimensions --dataset-config <yaml> --dataset-group verse_posttrain` -> must print `38 20`.
+   `python -m data.verse.action_dimensions --dataset-config "$CONFIG" --dataset-group verse_posttrain` -> must print `38 20`.
 2. **Stats & schema verification**:
-   `python -m data.verse.prepare_unified_stats --dataset-config <yaml> --dataset-group verse_posttrain --output <stats.json> --check-only`
+   `python -m data.verse.prepare_unified_stats --dataset-config "$CONFIG" --dataset-group verse_posttrain --output "$STATS" --check-only`
 3. **Sample decode smoke test**:
-   Instantiate `VerseFlowLanceReader(data_dir)` and verify `reader.episode_ids`, frame column shapes, finite values (no NaN/Inf), proper rotation matrices (`det ≈ +1`), gripper bounds in `[0, 1]`, and video frame decoding across cameras.
+   Import `VerseFlowLanceReader` from `data.verse.reader`. Instantiate `VerseFlowLanceReader(data_dir)` and verify `reader.episode_ids`, frame column shapes, finite values (no NaN/Inf), proper rotation matrices (`det ≈ +1`), gripper bounds in `[0, 1]`, and video frame decoding across cameras.
 4. **Never silently patch broken coordinates in model code** — fix frame conventions, units (meters vs mm), rotation orthogonality, or gripper range during dataset conversion.
 
 ## 7. Related Versal Skills

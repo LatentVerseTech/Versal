@@ -11,8 +11,9 @@ torchaudio==2.11.0
 triton==3.6.0
 # Install flash-attn matching your exact torch + CUDA ABI (tested: flash-attn==2.8.3+cu130torch2.11):
 #   pip install flash-attn==2.8.3 --no-build-isolation
+# For Flash action inference on versal4b / versal9b, install fla-core==0.5.2.
 # For peak versal4b / versal9b GatedDeltaNet training throughput (varlen GDN kernels):
-#   pip install causal-conv1d flash-linear-attention --no-build-isolation
+#   pip install causal-conv1d flash-linear-attention fla-core==0.5.2 --no-build-isolation
 
 # Model & checkpoint stack
 transformers==4.57.1

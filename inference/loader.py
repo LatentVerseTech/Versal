@@ -405,10 +405,12 @@ class VersalEngine:
         model_dir: str | Path,
         *,
         device: str | int = "cuda:0",
-        speed_mode: str = "fullgraph",
+        speed_mode: str | None = None,
         base_model_path: str | Path | None = None,
         model_name: str | None = None,
     ):
+        if speed_mode not in (None, "flash", "standard"):
+            raise ValueError("speed_mode must be 'flash' or 'standard'")
         t0 = time.perf_counter()
         bundle = resolve_checkpoint_bundle(
             model_dir, base_model_path=base_model_path, model_name=model_name
@@ -438,9 +440,17 @@ class VersalEngine:
         else:
             raise ValueError(f"Unsupported model_family: {self.family!r}")
 
+        self._flash_actions = None
+        use_flash = speed_mode in (None, "flash") and self.family == "uam_qwen35"
         self.speed_info = configure_speed(
-            self.model, family=self.family, vae=self.vae_model, mode=speed_mode
+            self.model, family=self.family, vae=self.vae_model,
+            mode="baseline" if self.device.type != "cuda" else "standard",
         )
+        if use_flash:
+            from .flash import FlashActions
+
+            self._flash_actions = FlashActions(self.inferencer, self.model_name)
+            self.speed_info.update(mode="flash", fallback_reason=self._flash_actions.issue)
         self.load_seconds = round(time.perf_counter() - t0, 2)
 
     def _load_versal_vla(self) -> None:
@@ -775,15 +785,20 @@ class VersalEngine:
         if wrist_intrinsic:
             encoded_wi = {}
             for side, val in wrist_intrinsic.items():
+                if side not in ("right", "left"):
+                    raise ValueError("Wrist intrinsics must be keyed by right or left")
                 if val is None:
                     continue
+                wrist = images_by_name.get({"right": "vit_2", "left": "vit_3"}[side])
+                size = wrist.size if wrist is not None else None
                 if isinstance(val, dict):
-                    encoded_wi[side] = parse_wrist_intrinsic_4d(
-                        val.get("intrinsic", val.get("K")), image_size=val.get("image_size")
-                    )
-                else:
-                    arr = np.asarray(val, dtype=np.float32).reshape(-1)
-                    encoded_wi[side] = arr if arr.size == 4 else parse_wrist_intrinsic_4d(arr.reshape(3, 3), primary_img.size)
+                    size = val.get("image_size", size)
+                    val = val.get("intrinsic", val.get("K"))
+                arr = np.asarray(val, dtype=np.float32).reshape(-1)
+                encoded = arr if arr.size == 4 else parse_wrist_intrinsic_4d(arr, image_size=size)
+                if encoded is None:
+                    raise ValueError(f"Invalid {side} wrist intrinsic or missing wrist image size")
+                encoded_wi[side] = encoded
 
         horizon = int(self.config.get("max_action_lens", 50))
         action_dim = int(self.config.get("action_dim", 38))
@@ -796,7 +811,9 @@ class VersalEngine:
             torch.cuda.synchronize(self.device)
         t0 = time.perf_counter()
         with task_graph_scope(self.model, "act"):
-            action_tensor = self.inferencer.interleave_inference_action_sequence(
+            flash = self._flash_actions
+            predict = flash or self.inferencer.interleave_inference_action_sequence
+            action_tensor = predict(
                 images_by_name=images_by_name,
                 text=prompt,
                 sequence_config=sequence,
@@ -821,10 +838,13 @@ class VersalEngine:
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         latency_ms = (time.perf_counter() - t0) * 1000.0
+        if flash:
+            self.speed_info.update(active=flash.last_backend, fallback_reason=flash.last_reason)
         actions_norm = action_tensor.detach().float().cpu().numpy()
         return {
             "actions_normalized": actions_norm,
             "shape": list(actions_norm.shape),
+            "speed_mode": self.speed_info.get("active", self.speed_info["mode"]),
             "latency_ms": round(latency_ms, 2),
             "cfg_text_scale": float(cfg_text_scale),
             "num_timesteps": int(num_timesteps),
@@ -968,6 +988,9 @@ class VersalEngine:
 
     def unload(self) -> None:
         dev = self.device
+        if self._flash_actions is not None:
+            self._flash_actions.close()
+            self._flash_actions = None
         for attr in ("inferencer", "model", "vae_model"):
             if hasattr(self, attr):
                 setattr(self, attr, None)

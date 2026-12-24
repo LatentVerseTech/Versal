@@ -275,8 +275,8 @@
           <div>
             <label for="speedMode">Speed Mode</label>
             <select id="speedMode">
-              <option value="fullgraph" selected>fullgraph (CUDA Graph)</option>
-              <option value="baseline">baseline (Eager)</option>
+              <option value="flash" selected>Flash (4B / 9B)</option>
+              <option value="standard">Standard</option>
             </select>
           </div>
         </div>
@@ -401,6 +401,8 @@
               <input type="text" id="proprioInput" value="[0,0,0,1,0,0,0,1,0,0,0,0,0,1,0,0,0,1,0,0]" />
             </div>
           </div>
+          <label for="wristCalibration">Wrist calibration (optional JSON)</label>
+          <textarea id="wristCalibration" placeholder="wrist_extrinsic and wrist_intrinsic, each with right and left values"></textarea>
         </div>
 
         <div class="btn-row">
@@ -504,7 +506,7 @@
       const txt = $('statusText');
       if (data.loaded) {
         dot.className = 'dot ok';
-        txt.textContent = `${data.model_name} · ${data.device} · ${data.speed?.mode || 'ready'}`;
+        txt.textContent = `${data.model_name} · ${data.device} · ${data.speed?.active || data.speed?.mode || 'ready'}`;
         $('modelMeta').style.display = 'grid';
         $('metaName').textContent = `${data.model_name} (${data.model_family})`;
         $('metaImgGen').textContent = data.supports_image_gen ? 'Supported (Versal-16B)' : 'Action / VQA only';
@@ -729,6 +731,7 @@
         } else {
           const intrinsic = JSON.parse($('intrinsicInput').value);
           const proprio = JSON.parse($('proprioInput').value);
+          const calibration = JSON.parse($('wristCalibration').value.trim() || '{}');
           const res = await fetch('/api/predict_action', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -737,6 +740,8 @@
               prompt,
               intrinsic,
               proprio,
+              wrist_extrinsic: calibration.wrist_extrinsic,
+              wrist_intrinsic: calibration.wrist_intrinsic,
               cfg_text_scale: parseFloat($('cfgInput').value),
               num_timesteps: parseInt($('stepsInput').value, 10),
               seed: $('seedInput').value === '' ? null : parseInt($('seedInput').value, 10),
@@ -744,9 +749,10 @@
           });
           const data = await res.json();
           if (!res.ok || !data.ok) throw new Error(data.error || 'Action inference failed');
-          $('actStats').textContent = `${data.model_name} · shape=${data.shape.join('×')} · CFG=${data.cfg_text_scale} · ${data.latency_ms} ms`;
+          $('actStats').textContent = `${data.model_name} · ${data.speed_mode} · shape=${data.shape.join('×')} · CFG=${data.cfg_text_scale} · ${data.latency_ms} ms`;
           $('actionOutputJson').textContent = JSON.stringify({
             model_name: data.model_name,
+            speed_mode: data.speed_mode,
             shape: data.shape,
             latency_ms: data.latency_ms,
             cfg_text_scale: data.cfg_text_scale,

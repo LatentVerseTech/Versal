@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unified CLI for Versal action inference and Versal-16B image generation.
 
-Defaults to CFG=4.0 and CUDA-graph acceleration (`--speed fullgraph`).
+Defaults to CFG=4.0, flash for Versal-4B/9B and standard for Versal-16B.
 """
 
 from __future__ import annotations
@@ -33,8 +33,10 @@ def main() -> None:
     parser.add_argument("--timestep-shift", type=float, default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", type=str, default="cuda:0")
-    parser.add_argument("--speed", choices=["fullgraph", "baseline"], default="fullgraph")
+    parser.add_argument("--speed", choices=["flash", "standard"], default=None,
+                        help="4B/9B action inference: flash (default) or standard.")
     parser.add_argument("--intrinsic", type=str, default=None, help="JSON list of 4 normalized intrinsics [fx/W,fy/H,2*cx/W-1,2*cy/H-1].")
+    parser.add_argument("--wrist-calibration", type=Path, help="JSON file with wrist_extrinsic and wrist_intrinsic keyed by right and left.")
     parser.add_argument("--proprio", type=str, default=None, help="JSON list of 20 proprio values.")
     parser.add_argument("--output", type=Path, default=None, help="Output PNG (image) or JSON/NPY (action).")
     args = parser.parse_args()
@@ -80,9 +82,15 @@ def main() -> None:
             "vit_1": top,
             "vit_2": right,
             "vit_3": left,
-            "current_image_vae": top if engine.family == "bagelvla" else start,
+            "current_image_vae": start,
         }
+        calibration = {}
+        if args.wrist_calibration is not None:
+            calibration = json.loads(args.wrist_calibration.read_text(encoding="utf-8"))
+            if not isinstance(calibration, dict) or not set(calibration) <= {"wrist_extrinsic", "wrist_intrinsic"}:
+                parser.error("--wrist-calibration expects wrist_extrinsic and/or wrist_intrinsic.")
         res = engine.predict_action(
+            **calibration,
             images=images,
             prompt=args.prompt,
             intrinsic=intrinsic,
@@ -104,6 +112,7 @@ def main() -> None:
             "task": "action",
             "model_name": res["model_name"],
             "shape": res["shape"],
+            "speed_mode": res["speed_mode"],
             "latency_ms": res["latency_ms"],
             "cfg_text_scale": res["cfg_text_scale"],
             "num_timesteps": res["num_timesteps"],

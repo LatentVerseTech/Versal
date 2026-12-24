@@ -36,7 +36,7 @@ datasets:
         key: calibration.camera_left_wrist.intrinsic
         image_size: [640, 480]
     unified_action_args:
-      # Optional temporal resampling (e.g. target_hz: 15.0 or mode: none):
+      # For resampling, use {mode: interpolate, target_fps: 15.0}.
       action_sampling:
         mode: none
       slot_config:

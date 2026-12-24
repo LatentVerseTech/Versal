@@ -6,23 +6,23 @@ from contextlib import contextmanager
 import os
 
 
-def configure(model, *, family: str, vae=None, mode: str = "fullgraph") -> dict:
+def configure(model, *, family: str, vae=None, mode: str = "standard") -> dict:
     """Configure instance-local inference speedups for versal4b/9b/16b."""
-    if mode not in {"baseline", "safe", "kernels", "fullgraph"}:
+    if mode not in {"baseline", "safe", "kernels", "standard"}:
         raise ValueError(f"Unknown speed mode: {mode!r}")
 
     from .inference_kernels import configure as configure_kernels
     from .act_decoder import configure as configure_act_decoder
 
-    fused = configure_kernels(model, mode == "fullgraph")
-    dense_act = configure_act_decoder(model, mode == "fullgraph")
-    configure_fullgraph(model, family=family, vae=vae, enabled=(mode == "fullgraph"))
+    fused = configure_kernels(model, mode == "standard")
+    dense_act = configure_act_decoder(model, mode == "standard")
+    configure_fullgraph(model, family=family, vae=vae, enabled=(mode == "standard"))
 
     if family == "uam_qwen35":
         from modeling.uam_qwen35.speed import configure_speed
 
         use_kernels = mode == "kernels" or (
-            mode == "fullgraph"
+            mode == "standard"
             and os.environ.get("UAM_QWEN35_FULLGRAPH_KERNELS", "1") == "1"
         )
         configure_speed(model, "kernels" if use_kernels else "inference")
@@ -31,9 +31,9 @@ def configure(model, *, family: str, vae=None, mode: str = "fullgraph") -> dict:
             "mode": mode,
             "attention": "sdpa/flash" if use_kernels else "baseline",
             "fused_inference_kernels": fused,
-            "full_sampler_graph": mode == "fullgraph",
-            "prefix_graph": mode == "fullgraph",
-            "vision_graph": mode == "fullgraph",
+            "full_sampler_graph": mode == "standard",
+            "prefix_graph": mode == "standard",
+            "vision_graph": mode == "standard",
         }
 
     model.language_model.model.fast_inference_layout = mode != "baseline"
@@ -43,8 +43,8 @@ def configure(model, *, family: str, vae=None, mode: str = "fullgraph") -> dict:
         "shared_attention_layout": mode != "baseline",
         "dense_act_inference": dense_act,
         "fused_inference_kernels": fused,
-        "full_sampler_graph": mode == "fullgraph",
-        "prefix_graph": mode == "fullgraph",
+        "full_sampler_graph": mode == "standard",
+        "prefix_graph": mode == "standard",
     }
 
 
@@ -61,7 +61,7 @@ def configure_fullgraph(model, *, family: str, vae=None, enabled: bool = True) -
         )
 
         if family not in ("bagelvla", "uam_qwen35"):
-            raise ValueError(f"Unsupported model family for fullgraph: {family!r}")
+            raise ValueError(f"Unsupported model family for Standard: {family!r}")
         devices = {p.device for p in model.parameters()}
         if len(devices) != 1 or next(iter(devices)).type != "cuda":
             raise ValueError("Full graph requires the complete model on one CUDA device")

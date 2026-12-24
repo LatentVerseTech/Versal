@@ -64,10 +64,17 @@ def main() -> int:
             from flash_attn import flash_attn_varlen_func  # noqa: F401
             from modeling.uam_qwen35.partition_scatter import scatter_partition  # noqa: F401
             print("  [OK] FlashAttention-2 varlen & Triton partition scatter kernels import cleanly.")
-            for opt_mod, opt_name in (("causal_conv1d", "causal-conv1d"), ("fla", "flash-linear-attention")):
+            from inference.flash import runtime_issue
+
+            issue = runtime_issue(torch.device("cuda"))
+            if issue:
+                print(f"  [INFO] 4B/9B Flash unavailable ({issue}). Using Standard.")
+            else:
+                print("  [OK] 4B/9B Flash prerequisites found. Check speed_mode on your first prediction.")
+            for opt_mod, opt_name in (("causal_conv1d", "causal-conv1d"), ("fla", "fla")):
                 try:
                     importlib.import_module(opt_mod)
-                    print(f"  [OK] {opt_name} available (fast varlen GDN training enabled).")
+                    print(f"  [OK] {opt_name} import succeeded.")
                 except ImportError:
                     print(f"  [INFO] {opt_name} not installed (optional; install for peak versal4b/9b GDN training speed; fallback active).")
     except Exception as exc:
@@ -77,7 +84,7 @@ def main() -> int:
     if failures:
         print(f"\nEnvironment check FAILED ({len(failures)} issue(s)): {', '.join(failures)}")
         return 1
-    print("\nEnvironment check PASSED: ready for reproducible Versal training & inference.")
+    print("\nRequired package checks passed. Review the device and optional kernel messages above.")
     return 0
 
 
