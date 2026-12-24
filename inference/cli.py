@@ -80,7 +80,7 @@ def main() -> None:
             "vit_1": top,
             "vit_2": right,
             "vit_3": left,
-            "current_image_vae": start,
+            "current_image_vae": top if engine.family == "bagelvla" else start,
         }
         res = engine.predict_action(
             images=images,

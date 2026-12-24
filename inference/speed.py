@@ -94,6 +94,8 @@ def configure_fullgraph(model, *, family: str, vae=None, enabled: bool = True) -
                 wrapper.entry = None
             if hasattr(wrapper, "entries"):
                 wrapper.entries.clear()
+            if hasattr(wrapper, "packed_plans"):
+                wrapper.packed_plans.clear()
             if hasattr(wrapper, "graph"):
                 wrapper.graph.entry = None
 

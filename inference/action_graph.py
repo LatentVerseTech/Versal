@@ -260,6 +260,7 @@ class ActionGraph:
         inverse = torch.zeros(act.numel(), dtype=torch.long, device=device)
         rowmap = torch.full((n,), -1, dtype=torch.long, device=device)
         rowmap[act] = 0
+        use_workspace = False
         if self.family == "uam_qwen35":
             from modeling.uam_qwen35.gdn_route_plan import GDNRoutePlan
             from modeling.uam_qwen35.modeling_qwen35_mot import _apply_routed_modules
@@ -301,7 +302,29 @@ class ActionGraph:
                 True: (sum(lengths), max(sample_lens), max(lengths), cu_q, cu_k),
             }
 
+            # Each prefix/query partition must cover the workspace exactly.
+            # Check once outside graph capture, including batched CFG offsets.
+            total = sum(lengths)
+            use_workspace = (
+                q._uam_full_act_partition
+                and all(getattr(layer, "_robot_dense_enabled", False) for layer in core.layers)
+                and cache is not None and cache.key_cache.get(0) is not None
+                and sorted(d["packed_key_value_indexes"].tolist() + d["packed_indexes"].tolist())
+                == list(range(total))
+            )
+
         def prepare():
+            if use_workspace:
+                # These copies run at replay time after refresh() has supplied
+                # fresh K/V for both branches. Reuse across this chunk only.
+                q._uam_action_kv = {}
+                for idx, pk in cache.key_cache.items():
+                    pv = cache.value_cache[idx]
+                    keys = pk.new_empty((total, *pk.shape[1:]))
+                    values = pv.new_empty((total, *pv.shape[1:]))
+                    keys[d["packed_key_value_indexes"]] = pk
+                    values[d["packed_key_value_indexes"]] = pv
+                    q._uam_action_kv[idx] = keys, values
             # Hoist denoising-loop invariants (condition embeddings, action pos
             # embed, and RoPE cos/sin) once per graph replay instead of per step.
             text = m.language_model.model.embed_tokens(d["packed_text_ids"])
@@ -373,7 +396,7 @@ class ActionGraph:
                     time_emb,
                     action_rows,
                     inverse,
-                    rowmap if self.family == "uam_qwen35" else None,
+                    rowmap,
                 )
             else:
                 hidden = hidden + (
@@ -465,13 +488,33 @@ class ActionGraph:
                     uncond, int(uncond["packed_seqlens"][0])
                 )
 
+        # Keep fixed-schedule tensors alive in the graph closure. The cache key
+        # includes step count, shift, device and autocast type. Project one row
+        # at a time to preserve the original BF16 matrix reduction order.
+        fixed_times = None
+        if self.family == "bagelvla" and self.model.action_adaln:
+            layers = self.model.language_model.model.layers
+            projections = [
+                module for layer in layers
+                for module in (layer.action_attn_adaln, layer.action_mlp_adaln)
+                if getattr(module, "_robot_fused_enabled", False)
+            ]
+            if projections:
+                fixed_times = self.model.action_time_input(schedule[:-1]).split(1)
+                for row in fixed_times:
+                    row._uam_projections = {
+                        mod: torch.nn.functional.linear(row, mod.weight, mod.bias)
+                        for mod in projections
+                    }
+
         def run():
             if refresh is not None:
                 refresh()
             prepared_fwd = forward.prepare() if not all(guided_steps) or combined is None else None
             prepared_uncond = unconditional.prepare() if unconditional is not None else None
             prepared_combined = combined.prepare() if combined is not None else None
-            time_embeds = self.model.action_time_input(schedule[:-1])
+            if fixed_times is None:
+                time_embeds = self.model.action_time_input(schedule[:-1])
             noise = d["packed_action_init_noises"]
             x = noise
             for i in range(steps - 1):
@@ -482,7 +525,7 @@ class ActionGraph:
                     active_mask=active,
                     inactive_default=defaults,
                 )
-                step_time = time_embeds[i : i + 1]
+                step_time = fixed_times[i] if fixed_times is not None else time_embeds[i : i + 1]
                 if guided_steps[i] and combined is not None:
                     velocity, dropped = combined(
                         torch.cat((x, x)), schedule[i], prepared_combined, step_time
@@ -624,12 +667,19 @@ class UamPrefixGraph:
         self.original = core.forward_inference
         self.signature = inspect.signature(self.original)
         self.entries = OrderedDict()
+        self.packed_plans = OrderedDict()
+        self.packed_captures = self.packed_replays = 0
         self.enabled = True
 
     def __call__(self, *args, **kwargs):
+        from .packed_prefix import collecting_prefix
+
         bound = self.signature.bind(*args, **kwargs)
         bound.apply_defaults()
         kw = bound.arguments
+        request = collecting_prefix(self)
+        if request is not None:
+            return request.defer(kw)
         if (
             not self.enabled
             or self.core.training
@@ -889,6 +939,8 @@ class VaeContextGraph:
     """GPU FP32 encoder; retain the released CPU VAE sampling/RNG contract."""
 
     def __init__(self, model, vae):
+        self.model = model
+        self.reuse_hits = 0
         self.original = model.forward_cache_update_vae
         self.vae = vae
         self.enabled = True
@@ -902,32 +954,55 @@ class VaeContextGraph:
     def __call__(self, vae_model, *args, **kwargs):
         if not self.enabled:
             return self.original(vae_model, *args, **kwargs)
+        from .packed_prefix import active_request
+
         owner = self
+        request = active_request(self.model)
+        generator = request.generator if request is not None else None
+        if kwargs.get("need_vae_type", "clean") == "pure_noise":
+            # The reference sampler draws from the CPU VAE posterior before
+            # discarding it. Advance the same RNG without an encoder pass.
+            if request is not None:
+                image = kwargs["padded_images"]
+                if self.vae.reg.sample:
+                    torch.randn(
+                        (len(image), self.vae.encoder.conv_out.out_channels // 2,
+                         image.shape[2] // 8, image.shape[3] // 8),
+                        device="cpu", dtype=image.dtype, generator=generator,
+                    )
+                if kwargs.get("packed_latent_noise") is None:
+                    width = self.model.latent_patch_size ** 2 * self.model.latent_channel
+                    kwargs["packed_latent_noise"] = torch.randn(
+                        (len(kwargs["packed_vae_token_indexes"]), width),
+                        device="cpu", dtype=image.dtype, generator=generator,
+                    )
+            return self.original(vae_model, *args, **kwargs)
 
         class Encoder:
             def encode(self, image):
-                if kwargs.get("need_vae_type", "clean") == "pure_noise":
-                    # Original encode samples a diagonal Gaussian before its
-                    # entire output is replaced by noise. Consume that same
-                    # CPU RNG draw without computing the discarded encoder.
-                    channels = owner.vae.encoder.conv_out.out_channels // 2
-                    shape = (
-                        image.shape[0],
-                        channels,
-                        image.shape[2] // 8,
-                        image.shape[3] // 8,
-                    )
-                    if owner.vae.reg.sample:
-                        torch.randn(shape, dtype=image.dtype, device=image.device)
-                    return torch.zeros(shape, dtype=image.dtype, device=image.device)
-                with (
-                    torch.autocast("cuda", enabled=False),
-                    torch.backends.cudnn.flags(allow_tf32=False),
-                ):
-                    moments = owner.graph(
-                        image.to(next(owner.encoder.parameters()).device)
-                    ).to(image.device)
-                z = owner.vae.reg(moments)
+                if (request is not None and request.previous_image is not None
+                        and torch.equal(image, request.previous_image)):
+                    moments = request.moments
+                    owner.reuse_hits += 1
+                else:
+                    with (
+                        torch.autocast("cuda", enabled=False),
+                        torch.backends.cudnn.flags(allow_tf32=False),
+                    ):
+                        moments = owner.graph(
+                            image.to(next(owner.encoder.parameters()).device)
+                        ).to(image.device)
+                    if request is not None:
+                        request.previous_image = image.clone()
+                        request.moments = moments
+                # Reuse only the distribution. Each branch gets an independent
+                # posterior sample, also when a request-local seed was supplied.
+                if generator is None or not owner.vae.reg.sample:
+                    z = owner.vae.reg(moments)
+                else:
+                    mean, logvar = moments.chunk(2, dim=owner.vae.reg.chunk_dim)
+                    eps = torch.randn(mean.shape, device="cpu", dtype=mean.dtype, generator=generator)
+                    z = mean + torch.exp(0.5 * logvar) * eps.to(mean.device)
                 return owner.vae.scale_factor * (z - owner.vae.shift_factor)
 
         return self.original(Encoder(), *args, **kwargs)

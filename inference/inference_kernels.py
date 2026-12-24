@@ -44,8 +44,11 @@ def _modulation(self, time):
             and os.environ.get("UAM_ACTION_SHARED_MODULATION", "1") == "1"):
         # Project the one unique time row once; fuse its gather with AdaLN/gate.
         # Both CFG branches keep their independent activations and cache state.
-        return CompactActionModulation(
-            F.linear(time.embedding, self.weight, self.bias), time.inverse, time.rowmap)
+        projections = getattr(time.embedding, "_uam_projections", None)
+        value = projections.get(self) if projections is not None else None
+        if value is None:
+            value = F.linear(time.embedding, self.weight, self.bias)
+        return CompactActionModulation(value, time.inverse, time.rowmap)
     return self._robot_original_modulation(time)
 
 

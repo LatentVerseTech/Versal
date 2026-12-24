@@ -175,6 +175,7 @@ class InterleaveInferencer:
         packed_latent_noise=None,
         return_packed_latent_noise=False,
         vit_attention_mode="full",
+        image_transform=None,
     ):
         # used for interleave data, currently only support 1 data inference,
 
@@ -198,7 +199,7 @@ class InterleaveInferencer:
                 curr_kvlens=kv_lens,
                 curr_rope=ropes,
                 images=[image],
-                transforms=self.vae_transform,
+                transforms=image_transform or self.vae_transform,
                 new_token_ids=self.new_token_ids,
                 timestep=timestep,
             )
@@ -229,7 +230,7 @@ class InterleaveInferencer:
                 curr_kvlens=kv_lens,
                 curr_rope=ropes,
                 images=[image],
-                transforms=self.vit_transform,
+                transforms=image_transform or self.vit_transform,
                 new_token_ids=self.new_token_ids,
             )
             past_key_values = self.model.forward_cache_update_vit(past_key_values, **generation_input)
@@ -481,6 +482,7 @@ class InterleaveInferencer:
         action_default_value=0.0,
         debug=False,
         show_tqdm=False,
+        vae_seed=None,
     ):
         """Run action generation from the literal Verse training sequence.
 
@@ -502,7 +504,17 @@ class InterleaveInferencer:
             and os.environ.get("UAM_QWEN35_PACK_PREFIX", "1") == "1"
         )
 
-        with torch.autocast(device_type="cuda", enabled=True, dtype=torch.bfloat16):
+        from .packed_prefix import action_prefill
+
+        with (
+            torch.autocast(device_type="cuda", enabled=True, dtype=torch.bfloat16),
+            action_prefill(self, sequence_config, images_by_name, text_cfg_enabled, debug, vae_seed) as request,
+        ):
+            def update_image(image, context, **kwargs):
+                if request is not None:
+                    return request.update_image(self, image, context, **kwargs)
+                return self.update_context_image(pil_img2rgb(image), context, **kwargs)
+
             idx = 0
             while idx < len(sequence_config):
                 item = sequence_config[idx]
@@ -546,14 +558,14 @@ class InterleaveInferencer:
                         if cfg_text_context is not None:
                             self.advance_context_rope(cfg_text_context)
                     else:
-                        gen_context = self.update_context_image(
-                            pil_img2rgb(image), gen_context, vae=False, vit=True,
+                        gen_context = update_image(
+                            image, gen_context, vae=False, vit=True,
                             debug=debug,
                             vit_attention_mode=vit_attention_mode,
                         )
                         if cfg_text_context is not None:
-                            cfg_text_context = self.update_context_image(
-                                pil_img2rgb(image), cfg_text_context,
+                            cfg_text_context = update_image(
+                                image, cfg_text_context,
                                 vae=False, vit=True, debug=debug,
                                 vit_attention_mode=vit_attention_mode,
                             )
@@ -603,24 +615,24 @@ class InterleaveInferencer:
                         # Text CFG must differ only in text conditioning.  Reuse
                         # the exact raw VAE noise in both branches while still
                         # evaluating each branch against its own KV prefix.
-                        gen_context, shared_latent_noise = self.update_context_image(
-                            pil_img2rgb(image), gen_context, vae=True, vit=False,
+                        gen_context, shared_latent_noise = update_image(
+                            image, gen_context, vae=True, vit=False,
                             need_vae_type=vae_type, debug=debug,
                             return_packed_latent_noise=True,
                         )
-                        cfg_text_context = self.update_context_image(
-                            pil_img2rgb(image), cfg_text_context, vae=True, vit=False,
+                        cfg_text_context = update_image(
+                            image, cfg_text_context, vae=True, vit=False,
                             need_vae_type=vae_type, debug=debug,
                             packed_latent_noise=shared_latent_noise,
                         )
                     else:
-                        gen_context = self.update_context_image(
-                            pil_img2rgb(image), gen_context, vae=True, vit=False,
+                        gen_context = update_image(
+                            image, gen_context, vae=True, vit=False,
                             need_vae_type=vae_type, debug=debug,
                         )
                         if cfg_text_context is not None:
-                            cfg_text_context = self.update_context_image(
-                                pil_img2rgb(image), cfg_text_context,
+                            cfg_text_context = update_image(
+                                image, cfg_text_context,
                                 vae=True, vit=False,
                                 need_vae_type=vae_type, debug=debug,
                             )
@@ -634,6 +646,9 @@ class InterleaveInferencer:
                     break
                 else:
                     raise ValueError(f"Unsupported action sequence item {item_type!r}")
+
+            if request is not None:
+                request.finish()
 
             self.set_action_conditions(
                 gen_context,

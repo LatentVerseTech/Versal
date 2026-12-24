@@ -26,6 +26,24 @@ def configure(model, enabled):
     return enabled
 
 
+def _residual(layer, name, x, update, act, time, modulation):
+    from modeling.action_expert import CompactActionModulation
+
+    if (isinstance(modulation, CompactActionModulation)
+            and modulation.rowmap is not None
+            and x.shape == update.shape and x.ndim == 2 and x.shape[-1] == 3584
+            and x.dtype == update.dtype == torch.bfloat16
+            and modulation.values.shape == (1, 3 * x.shape[1])
+            and modulation.values.dtype == torch.bfloat16
+            and modulation.rowmap.shape == (x.shape[0],)
+            and all(t.device == x.device and t.is_contiguous()
+                    for t in (x, update, modulation.values, modulation.rowmap))):
+        # 3584 is a multiple of the Triton tile size, including partial layouts.
+        from .fused_gate import residual
+        return residual(x, update, modulation)
+    return x + gate_action(layer, name, update, act, time, modulation)
+
+
 def forward(self, packed_query_sequence, query_lens,
             packed_query_position_embeddings, packed_query_indexes,
             past_key_values=None, key_values_lens=None, packed_key_value_indexes=None,
@@ -57,7 +75,13 @@ def forward(self, packed_query_sequence, query_lens,
     q, k = q.to(norm.dtype), k.to(norm.dtype)
     has_prefix = past_key_values is not None and past_key_values.key_cache[a.layer_idx] is not None
     length, max_q, max_k, cu_q, cu_k = query_lens._uam_attention_layout[has_prefix]
-    if has_prefix:
+    workspace = getattr(query_lens, "_uam_action_kv", None)
+    if has_prefix and workspace is not None:
+        # The graph has populated prefix slots once for this request. Only
+        # the current Euler step's queries change. Never write to the prefix.
+        keys, values = workspace[a.layer_idx]
+        keys[packed_query_indexes], values[packed_query_indexes] = k, v
+    elif has_prefix:
         pk, pv = past_key_values.key_cache[a.layer_idx], past_key_values.value_cache[a.layer_idx]
         keys = pk.new_zeros((length, a.num_key_value_heads, a.head_dim))
         values = pv.new_zeros(keys.shape)
@@ -70,8 +94,8 @@ def forward(self, packed_query_sequence, query_lens,
         max_seqlen_q=max_q, max_seqlen_k=max_k, causal=is_causal,
     ).reshape(-1, a.hidden_size)
     z = a.o_proj_moe_act(z)
-    x = x + gate_action(self, "action_attn_adaln", z, act, time, am)
+    x = _residual(self, "action_attn_adaln", x, z, act, time, am)
     norm = condition_action(self, "action_mlp_adaln",
                             self.post_attention_layernorm_moe_act(x), x, act, time, mm)
     z = self.mlp_moe_act(norm)
-    return x + gate_action(self, "action_mlp_adaln", z, act, time, mm), past_key_values
+    return _residual(self, "action_mlp_adaln", x, z, act, time, mm), past_key_values

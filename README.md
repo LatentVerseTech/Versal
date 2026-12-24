@@ -103,6 +103,20 @@ python -m inference.cli \
   --output ./action_chunk.json
 ```
 
+For Versal-16B, provide the current head, right wrist, and left wrist views. The default `fullgraph` mode batches compatible prefix projections, prefetches image transforms, reuses VAE distribution parameters within a request, and shares prefix keys and values across Euler steps. Each CFG branch keeps its own suffix. Missing wrist views and other image layouts use incremental prefix encoding.
+
+```bash
+python -m inference.cli \
+  --model-dir ./checkpoints/versal16b \
+  --task action --speed fullgraph \
+  --image ./top.png --right-wrist ./right_wrist.png --left-wrist ./left_wrist.png \
+  --prompt "pick up the cup and place it on the tray" \
+  --cfg 4.0 --steps 10 --seed 42 \
+  --output ./versal16b_action.npy
+```
+
+The CLI example uses placeholder intrinsics and proprioception. For recorded observations, supply the matching `--intrinsic` and `--proprio` arrays. The Python API also accepts wrist calibration.
+
 ### Python API
 
 ```python
@@ -122,16 +136,27 @@ img_out["image"].save("future.png")
 
 # 2. Compact 50x38 action chunk prediction (default cfg_text_scale=4.0)
 #    normalized_pinhole_4d = [fx/W, fy/H, 2*cx/W - 1, 2*cy/H - 1] (or pass raw 3x3 K)
+# Illustrative camera-frame pose and opening for each arm. Replace with measured state.
+proprio = [0., 0., 0., 1., 0., 0., 0., 1., 0., 0.] * 2
 act_out = engine.predict_action(
-    images={"vit_0": Image.open("subtask_start.png"), "vit_1": Image.open("top.png")},
+    images={
+        "vit_1": Image.open("top.png").convert("RGB"),
+        "vit_2": Image.open("right_wrist.png").convert("RGB"),
+        "vit_3": Image.open("left_wrist.png").convert("RGB"),
+    },
     prompt="pick up the cup and place it on the tray",
     intrinsic=[0.8, 0.8, 0.0, 0.0],
-    proprio=[0.0] * 20,  # unnormalized camera-frame TCP proprioception
+    proprio=proprio,
+    seed=42,
     cfg_text_scale=4.0,
     num_timesteps=10,
 )
-decoded = engine.decode_action_chunk(act_out["actions_normalized"], proprio=[0.0] * 20, branch="camera")
-print(act_out["actions_normalized"].shape, decoded["right"]["xyz_camera"].shape, act_out["latency_ms"])
+print(act_out["actions_normalized"].shape)
+if engine.codec is not None:
+    decoded = engine.decode_action_chunk(
+        act_out["actions_normalized"], proprio_camera=proprio, branch="camera"
+    )
+    print(decoded["right"]["xyz_camera"].shape)
 ```
 
 ## 4. Custom Dataset Preparation & Post-Training

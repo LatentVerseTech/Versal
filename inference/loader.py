@@ -746,8 +746,11 @@ class VersalEngine:
             images_by_name = dict(images)
             if self.family == "uam_qwen35" and "vit_0" not in images_by_name and "vit_1" in images_by_name:
                 images_by_name["vit_0"] = images_by_name["vit_1"]
-            if self.family == "bagelvla" and "current_image_vae" not in images_by_name and "vit_1" in images_by_name:
-                images_by_name["current_image_vae"] = images_by_name["vit_1"]
+
+        if self.family == "bagelvla" and images_by_name.get("vit_1") is not None:
+            # VAE conditioning and the future noise grid follow the current head view.
+            images_by_name.setdefault("current_image_vae", images_by_name["vit_1"])
+            images_by_name.setdefault("future_image_noise", images_by_name["vit_1"])
 
         primary_img = images_by_name.get("vit_1") or next((v for v in images_by_name.values() if v is not None), None)
         if primary_img is None:
@@ -812,6 +815,7 @@ class VersalEngine:
                 cfg_renorm_type=cfg_renorm_type,
                 action_noise=action_noise,
                 action_dim_mask=action_dim_mask,
+                **({"vae_seed": seed} if self.family == "bagelvla" else {}),
                 show_tqdm=False,
             )
         if self.device.type == "cuda":
