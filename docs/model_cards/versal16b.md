@@ -18,6 +18,7 @@ tags:
 # Versal-16B (`LatentVerseTech/versal16b`)
 
 [![Blog](https://img.shields.io/badge/Blog-Versal_Release-0e5c47.svg)](https://latentversetech.com/blog/versal.html)
+[![Technical Report](https://img.shields.io/badge/Report-PDF-b4533c.svg)](https://latentversetech.com/assets/docs/versal_technical_report.pdf)
 [![Versal API](https://img.shields.io/badge/API-Versal-1f6feb.svg)](https://versal.latentversetech.com)
 [![GitHub](https://img.shields.io/badge/Code-LatentVerseTech%2FVersal-black.svg)](https://github.com/LatentVerseTech/Versal)
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
@@ -32,6 +33,7 @@ tags:
 **Versal** is pre-trained exclusively on **21,446 hours** of demonstrations retained after cleaning and filtering public open-source robot datasets (zero proprietary post-training data), combining explicit camera-geometry conditioning, hierarchical multi-granularity atomic language annotations, and a unified **dual-camera fixed-frame TCP** action interface (`38-dim action / 20-dim proprioception`, zero robot-specific joint channels).
 
 - **Release Blog & Rollout Galleries**: [https://latentversetech.com/blog/versal.html](https://latentversetech.com/blog/versal.html)
+- **Technical Report (PDF)**: [https://latentversetech.com/assets/docs/versal_technical_report.pdf](https://latentversetech.com/assets/docs/versal_technical_report.pdf)
 - **Official Codebase (GitHub)**: [https://github.com/LatentVerseTech/Versal](https://github.com/LatentVerseTech/Versal)
 - **VersalScope Simulation Benchmark (GitHub)**: [https://github.com/LatentVerseTech/VersalScope](https://github.com/LatentVerseTech/VersalScope)
 - **Hosted Versal API (40+ Embodiments)**: [https://versal.latentversetech.com](https://versal.latentversetech.com)

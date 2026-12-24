@@ -1,6 +1,7 @@
 # Versal: Generalizable, Language-Steerable Control Across Every Robot
 
 [![Blog](https://img.shields.io/badge/Blog-Versal_Release-0e5c47.svg)](https://latentversetech.com/blog/versal.html)
+[![Technical Report](https://img.shields.io/badge/Report-PDF-b4533c.svg)](https://latentversetech.com/assets/docs/versal_technical_report.pdf)
 [![Versal API](https://img.shields.io/badge/API-Versal-1f6feb.svg)](https://versal.latentversetech.com)
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![HuggingFace 4B](https://img.shields.io/badge/%F0%9F%A4%97-versal4b-ffd21e.svg)](https://huggingface.co/LatentVerseTech/versal4b)

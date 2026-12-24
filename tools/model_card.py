@@ -9,6 +9,7 @@ from typing import Any
 
 
 BLOG_URL = "https://latentversetech.com/blog/versal.html"
+REPORT_URL = "https://latentversetech.com/assets/docs/versal_technical_report.pdf"
 API_URL = "https://versal.latentversetech.com"
 GITHUB_URL = "https://github.com/LatentVerseTech/Versal"
 VERSALSCOPE_URL = "https://github.com/LatentVerseTech/VersalScope"
@@ -140,6 +141,7 @@ tags:
 # {s["title"]} (`{s["repo_id"]}`)
 
 [![Blog](https://img.shields.io/badge/Blog-Versal_Release-0e5c47.svg)]({BLOG_URL})
+[![Technical Report](https://img.shields.io/badge/Report-PDF-b4533c.svg)]({REPORT_URL})
 [![Versal API](https://img.shields.io/badge/API-Versal-1f6feb.svg)]({API_URL})
 [![GitHub](https://img.shields.io/badge/Code-LatentVerseTech%2FVersal-black.svg)]({GITHUB_URL})
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)]({VERSALSCOPE_URL})
@@ -154,6 +156,7 @@ tags:
 **Versal** is pre-trained exclusively on **21,446 hours** of demonstrations retained after cleaning and filtering public open-source robot datasets (zero proprietary post-training data), combining explicit camera-geometry conditioning, hierarchical multi-granularity atomic language annotations, and a unified **dual-camera fixed-frame TCP** action interface (`38-dim action / 20-dim proprioception`, zero robot-specific joint channels).
 
 - **Release Blog & Rollout Galleries**: [{BLOG_URL}]({BLOG_URL})
+- **Technical Report (PDF)**: [{REPORT_URL}]({REPORT_URL})
 - **Official Codebase (GitHub)**: [{GITHUB_URL}]({GITHUB_URL})
 - **VersalScope Simulation Benchmark (GitHub)**: [{VERSALSCOPE_URL}]({VERSALSCOPE_URL})
 - **Hosted Versal API (40+ Embodiments)**: [{API_URL}]({API_URL})
