@@ -23,6 +23,10 @@ tags:
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
+<p align="center">
+  <img src="assets/versal_overview.png" alt="Versal Overview" width="100%" />
+</p>
+
 **Versal-16B** is the unified three-expert world-model and manipulation checkpoint in the **Versal** family, built on the Mixture-of-Transformers (MoT) UAM architecture with a BAGEL-initialized VLM, a single-pass FLUX-VAE visual-dynamics expert, and a dense flow-matching action expert. In addition to compact 38/20 action chunk prediction at **229.6 ms/chunk (4.35 Hz)** without CFG (**283.3 ms / 3.53 Hz** at `CFG=4.0`) on an RTX PRO 6000, Versal-16B natively generates future subgoal images conditioned on visual observations and natural language.
 
 **Versal** is pre-trained exclusively on **21,446 hours** of demonstrations retained after cleaning and filtering public open-source robot datasets (zero proprietary post-training data), combining explicit camera-geometry conditioning, hierarchical multi-granularity atomic language annotations, and a unified **dual-camera fixed-frame TCP** action interface (`38-dim action / 20-dim proprioception`, zero robot-specific joint channels).

@@ -21,6 +21,10 @@ tags:
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
+<p align="center">
+  <img src="assets/versal_overview.png" alt="Versal Overview" width="100%" />
+</p>
+
 **Versal-9B** is the flagship generalist manipulation checkpoint in the **Versal** family and the primary evaluation model in our technical report and release blog. Without any post-training, a single Versal-9B checkpoint achieves **92.7%** success on YAM and **52.5%** zero-shot success on two completely unseen embodiments (**50.9%** Tianji, **54.1%** LimX) across 22 real-world tasks, leads instruction following on **[VersalScope](https://github.com/LatentVerseTech/VersalScope)** (360 subtasks / 1,800 rollouts), stays robust across six languages, and runs at **68.9 ms/chunk (14.5 Hz)** without CFG (**89.2 ms / 11.2 Hz** at `CFG=4.0`) on an RTX PRO 6000.
 
 **Versal** is pre-trained exclusively on **21,446 hours** of demonstrations retained after cleaning and filtering public open-source robot datasets (zero proprietary post-training data), combining explicit camera-geometry conditioning, hierarchical multi-granularity atomic language annotations, and a unified **dual-camera fixed-frame TCP** action interface (`38-dim action / 20-dim proprioception`, zero robot-specific joint channels).

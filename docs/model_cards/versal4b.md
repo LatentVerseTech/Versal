@@ -21,6 +21,10 @@ tags:
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
+<p align="center">
+  <img src="assets/versal_overview.png" alt="Versal Overview" width="100%" />
+</p>
+
 **Versal-4B** is the compact, high-frequency model in the **Versal** family — purpose-built for low-latency edge deployment and rapid few-shot adaptation. Running at **58.1 ms/chunk (17.2 Hz)** without CFG (**74.0 ms / 13.5 Hz** at `CFG=4.0`) on an NVIDIA RTX PRO 6000, Versal-4B was used in our few-shot adaptation benchmark (for fair parameter parity against smaller baselines), where just **10 SFT demonstrations + 40 DAgger corrections** (~14.8 min active data per task) lift mean success across four contact-rich YAM tasks from **0% → 38.8% → 91.3%** (vs. 53.8% for π₀.₅).
 
 **Versal** is pre-trained exclusively on **21,446 hours** of demonstrations retained after cleaning and filtering public open-source robot datasets (zero proprietary post-training data), combining explicit camera-geometry conditioning, hierarchical multi-granularity atomic language annotations, and a unified **dual-camera fixed-frame TCP** action interface (`38-dim action / 20-dim proprioception`, zero robot-specific joint channels).

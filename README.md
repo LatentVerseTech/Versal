@@ -11,7 +11,7 @@
 **Versal** is a cross-embodiment generalist manipulation model steered by detailed natural language — pre-trained exclusively on **21,446 hours** of cleaned public robot demonstrations (zero proprietary data) in a unified **dual-camera fixed-frame TCP** action space (`38-dim action / 20-dim proprio`, zero robot-specific joint channels). A single checkpoint deploys zero-shot across unseen robots, adapts rapidly to precision tasks, and serves as the high-frequency physical execution layer for agentic robotics.
 
 <p align="center">
-  <img src="docs/assets/versal_overview.png" alt="Versal Architecture and Dual-System Overview" width="100%" />
+  <img src="docs/assets/versal_overview.png" alt="Versal Overview: Language Steerability, Out-of-the-Box Deployment, Agentic Collaboration, and Data-Efficient Adaptation" width="100%" />
 </p>
 
 ## Highlights
