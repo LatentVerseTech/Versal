@@ -18,8 +18,9 @@ tags:
 # Versal-16B (`LatentVerseTech/versal16b`)
 
 [![Blog](https://img.shields.io/badge/Blog-Versal_Release-0e5c47.svg)](https://latentversetech.com/blog/versal.html)
-[![Versal API](https://img.shields.io/badge/API-Versal_Platform-1f6feb.svg)](https://versal.latentversetech.com/platform/)
+[![Versal API](https://img.shields.io/badge/API-Versal-1f6feb.svg)](https://versal.latentversetech.com)
 [![GitHub](https://img.shields.io/badge/Code-LatentVerseTech%2FVersal-black.svg)](https://github.com/LatentVerseTech/Versal)
+[![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![License: CC BY-NC 4.0](https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
 
 **Versal-16B** is the unified three-expert world-model and manipulation checkpoint in the **Versal** family, built on the Mixture-of-Transformers (MoT) UAM architecture with a BAGEL-initialized VLM, a single-pass FLUX-VAE visual-dynamics expert, and a dense flow-matching action expert. In addition to compact 38/20 action chunk prediction at **229.6 ms/chunk (4.35 Hz)** without CFG (**283.3 ms / 3.53 Hz** at `CFG=4.0`) on an RTX PRO 6000, Versal-16B natively generates future subgoal images conditioned on visual observations and natural language.
@@ -28,7 +29,8 @@ tags:
 
 - **Release Blog & Rollout Galleries**: [https://latentversetech.com/blog/versal.html](https://latentversetech.com/blog/versal.html)
 - **Official Codebase (GitHub)**: [https://github.com/LatentVerseTech/Versal](https://github.com/LatentVerseTech/Versal)
-- **Hosted Versal API (40+ Embodiments)**: [https://versal.latentversetech.com/platform/](https://versal.latentversetech.com/platform/)
+- **VersalScope Simulation Benchmark (GitHub)**: [https://github.com/LatentVerseTech/VersalScope](https://github.com/LatentVerseTech/VersalScope)
+- **Hosted Versal API (40+ Embodiments)**: [https://versal.latentversetech.com](https://versal.latentversetech.com)
 - **Model Family**: [`versal4b`](https://huggingface.co/LatentVerseTech/versal4b) · [`versal9b`](https://huggingface.co/LatentVerseTech/versal9b) · [`versal16b`](https://huggingface.co/LatentVerseTech/versal16b)
 - **License**: **CC BY-NC 4.0** (Non-Commercial use only; see [License](#license))
 

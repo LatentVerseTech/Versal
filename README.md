@@ -1,7 +1,8 @@
 # Versal: Generalizable, Language-Steerable Control Across Every Robot
 
 [![Blog](https://img.shields.io/badge/Blog-Versal_Release-0e5c47.svg)](https://latentversetech.com/blog/versal.html)
-[![Versal API](https://img.shields.io/badge/API-Versal_Platform-1f6feb.svg)](https://versal.latentversetech.com/platform/)
+[![Versal API](https://img.shields.io/badge/API-Versal-1f6feb.svg)](https://versal.latentversetech.com)
+[![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![HuggingFace 4B](https://img.shields.io/badge/%F0%9F%A4%97-versal4b-ffd21e.svg)](https://huggingface.co/LatentVerseTech/versal4b)
 [![HuggingFace 9B](https://img.shields.io/badge/%F0%9F%A4%97-versal9b-ffd21e.svg)](https://huggingface.co/LatentVerseTech/versal9b)
 [![HuggingFace 16B](https://img.shields.io/badge/%F0%9F%A4%97-versal16b-ffd21e.svg)](https://huggingface.co/LatentVerseTech/versal16b)
@@ -16,7 +17,7 @@
 ## Highlights
 
 - **Zero-Shot Cross-Embodiment**: **92.7%** on YAM and **52.5%** zero-shot on unseen Tianji (**50.9%**) & LimX (**54.1%**) across 22 real-world tasks (**Versal-9B**, zero post-training).
-- **Fine-Grained Language Steerability**: Leads **VersalScope** (360 atomic subtasks / 1,800 rollouts) across ARX X5, unseen Franka 2F-85 & Tianji Marvin, and six languages without translation.
+- **Fine-Grained Language Steerability**: Leads **[VersalScope](https://github.com/LatentVerseTech/VersalScope)** (360 atomic subtasks / 1,800 rollouts) across ARX X5, unseen Franka 2F-85 & Tianji Marvin, and six languages without translation.
 - **Few-Shot Precision Adaptation**: **Versal-4B** lifts four contact-rich YAM tasks from **0% → 91.3%** with 10 SFT + 40 DAgger corrections (~14.8 min/task; vs. 53.8% for π₀.₅).
 - **Agentic Dual-System & Speed**: Cuts YAM desk-tidying time by **37.0%** with Astra (1.40× faster on RoboDojo) and runs up to **30.40×** faster on RTX PRO 6000 (**58.1 ms / 17.2 Hz** on 4B).
 
@@ -43,6 +44,7 @@ Full setup, Web Studio, CLI/Python inference, post-training, and BF16 export ins
 | **[`skills/versal-data-adapter/SKILL.md`](skills/versal-data-adapter/SKILL.md)** | Agent skill: VerseFlow Lance schema, calibration & 38/20 coordinate alignment |
 | **[`skills/versal-posttrain/SKILL.md`](skills/versal-posttrain/SKILL.md)** | Agent skill: FSDP post-training with frozen `q01/q99` stats & `CFG=4.0` dropout |
 | **[`skills/versal-inference-deploy/SKILL.md`](skills/versal-inference-deploy/SKILL.md)** | Agent skill: Robot deployment, subtask-start frame, pose decoding & Web Studio |
+| **[`LatentVerseTech/VersalScope`](https://github.com/LatentVerseTech/VersalScope)** | Simulation benchmark: 360-subtask diagnostic evaluation suite across ARX X5, Franka 2F-85 & Tianji Marvin |
 
 ```bash
 git clone https://github.com/LatentVerseTech/Versal.git && cd Versal
@@ -50,7 +52,7 @@ huggingface-cli download LatentVerseTech/versal9b --local-dir ./checkpoints/vers
 python -m web.server --host 127.0.0.1 --port 7860 --autoload ./checkpoints/versal9b --device cuda:0
 ```
 
-> **Hosted API**: Try Versal on **40+ robot embodiments** without self-hosting via the free **[Versal API Platform](https://versal.latentversetech.com/platform/)**.
+> **Hosted API**: Try Versal on **40+ robot embodiments** without self-hosting via the free **[Versal API](https://versal.latentversetech.com)**.
 
 ## Citation
 
