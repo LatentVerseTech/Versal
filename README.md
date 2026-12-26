@@ -1,7 +1,7 @@
 # Versal: Generalizable, Language-Steerable Control Across Every Robot
 
 [![Blog](https://img.shields.io/badge/Blog-Versal_Release-0e5c47.svg)](https://latentversetech.com/blog/versal.html)
-[![Technical Report](https://img.shields.io/badge/Report-PDF-b4533c.svg)](https://latentversetech.com/assets/docs/versal_technical_report.pdf)
+[![Technical Report](https://img.shields.io/badge/Technical_Report-PDF-b4533c.svg)](https://latentversetech.com/assets/docs/versal_technical_report.pdf)
 [![Versal API](https://img.shields.io/badge/API-Versal-1f6feb.svg)](https://versal.latentversetech.com)
 [![VersalScope](https://img.shields.io/badge/Benchmark-VersalScope-2d5b88.svg)](https://github.com/LatentVerseTech/VersalScope)
 [![HuggingFace 4B](https://img.shields.io/badge/%F0%9F%A4%97-versal4b-ffd21e.svg)](https://huggingface.co/LatentVerseTech/versal4b)
@@ -22,7 +22,7 @@
 - **Few-Shot Precision Adaptation**: **Versal-4B** lifts four contact-rich YAM tasks from **0% → 91.3%** with 10 SFT + 40 DAgger corrections (~14.8 min/task; vs. 53.8% for π₀.₅).
 - **Agentic Dual-System & Speed**: Cuts YAM desk-tidying time by **37.0%** with Astra (1.40× faster on RoboDojo) and runs up to **30.40×** faster on RTX PRO 6000 (**58.1 ms / 17.2 Hz** on 4B).
 
-For interactive rollout galleries, real-robot demos, and full methodology, visit the **[Versal Release Blog](https://latentversetech.com/blog/versal.html)**.
+For interactive rollout galleries, real-robot demos, and full methodology, visit the **[Versal Release Blog](https://latentversetech.com/blog/versal.html)** and read the **[Technical Report (PDF)](https://latentversetech.com/assets/docs/versal_technical_report.pdf)**.
 
 ## Open-Source Models
 
